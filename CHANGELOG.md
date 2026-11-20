@@ -13,6 +13,10 @@ Expected removal: 12 months after 2026.3.2 release
 
 ## New Features/Updated functionality
 
+### `openidm.external.rest.hostnameVerifier`
+
+The default value has changed.
+
 ### New secret-agent version
 
 The secret-agent has been patched for security vulnerabilities, and v1.2.14 has
