@@ -1,8 +1,8 @@
-{{- if eq (include "keystore_create.enabled" .) "true" }}
+{{- if eq (include "ssh_keygen.enabled" .) "true" }}
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
-  name: {{ include "keystore-create.clusterRoleName" . }}
+  name: {{ .Values.ssh_keygen.roleName }}
 rules:
   - apiGroups: [""]
     resources: ["secrets"]

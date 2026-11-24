@@ -1,0 +1,91 @@
+{{- if .Values.pre_upgrade_hook.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pre-upgrade-hook-{{ .Release.Revision }}
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": before-hook-creation
+  labels:
+    {{- include "identity-platform.labels" . | nindent 4 }}
+    {{- with .Values.pre_upgrade_hook.podLabels }}
+      {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  backoffLimit: {{ .Values.pre_upgrade_hook.backoffLimit }}
+  {{- if .Values.pre_upgrade_hook.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ .Values.pre_upgrade_hook.ttlSecondsAfterFinished }}
+  {{- end }}
+  template:
+    metadata:
+      annotations:
+        {{- if .Values.platform.annotations.deploymentDate.enabled }}
+        deployment-date: {{ now | quote }}
+        {{- end }}
+        {{- with .Values.pre_upgrade_hook.podAnnotations }}
+          {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "identity-platform.selectorLabels" . | nindent 8 }}
+        {{- with .Values.pre_upgrade_hook.podLabels }}
+          {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      restartPolicy: {{ .Values.pre_upgrade_hook.restartPolicy }}
+      {{- if .Values.pre_upgrade_hook.image.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml .Values.pre_upgrade_hook.image.imagePullSecrets | nindent 8 }}
+      {{- else if .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml .Values.imagePullSecrets | nindent 8 }}
+      {{- end }}
+      serviceAccountName: pre-upgrade-hook
+      securityContext:
+        {{- toYaml .Values.pre_upgrade_hook.podSecurityContext | nindent 8 }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: pre-upgrade-hook-scripts
+            defaultMode: 0755
+      containers:
+        - name: pre-upgrade
+          securityContext:
+            {{- toYaml .Values.pre_upgrade_hook.securityContext | nindent 12 }}
+          image: "{{ .Values.pre_upgrade_hook.image.repository }}:{{ .Values.pre_upgrade_hook.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.pre_upgrade_hook.image.pullPolicy }}
+          command:
+            - "/scripts/pre-upgrade.sh"
+          env:
+          - name: NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          readinessProbe:
+            exec:
+              command:
+                - cat
+                - /etc/hosts
+            {{- with .Values.pre_upgrade_hook.readinessProbe }}
+              {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.pre_upgrade_hook.resources | nindent 12 }}
+          volumeMounts:
+          - name: scripts
+            mountPath: /scripts
+      {{- with .Values.pre_upgrade_hook.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.pre_upgrade_hook.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+      {{- if .Values.pre_upgrade_hook.tolerations }}
+        {{- toYaml .Values.pre_upgrade_hook.tolerations | nindent 8 }}
+      {{- else if .Values.platform.tolerations }}
+        {{- toYaml .Values.platform.tolerations | nindent 8 }}
+      {{- end }}
+{{- end }}

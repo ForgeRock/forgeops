@@ -1,4 +1,4 @@
-{{- if and .Values.ds_snapshot.rbacCreate (or .Values.ds_idrepo.snapshot.enabled .Values.ds_cts.snapshot.enabled .Values.ds_snapshot.rbacOnly) -}}
+{{- if and .Values.ds_snapshot.rbacCreate (or .Values.ds_idrepo.snapshot.enabled .Values.ds_cts.snapshot.enabled) -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -8,7 +8,7 @@ subjects:
     name: {{ .Values.ds_snapshot.serviceAccountName }}
     namespace: {{ .Release.Namespace }}
 roleRef:
-  kind: ClusterRole
-  name: {{ include "ds-snapshot.clusterRoleName" . }}
+  kind: Role
+  name: {{ .Values.ds_snapshot.roleName }}
   apiGroup: rbac.authorization.k8s.io
 {{- end }}

@@ -4,6 +4,7 @@ from copy import copy
 import datetime
 import os
 from pathlib import Path
+import re
 import shutil
 import site
 import sys
@@ -232,6 +233,32 @@ def update_secrets_2026_1_0(overlay_path, default_overlay):
         print(f"{overlay_path} doesn't exist, not updating. Check your environment and try again.")
 
 
+def update_cluster_roles_2026_3_3(helm_env_path):
+    """ Update Helm values.yaml (2026.3.3)"""
+    values_file = helm_env_path / 'values.yaml'
+    if values_file.is_file():
+        log(f"Changing ClusterRoles to Roles in {values_file}", helm_env_path)
+        values = {}
+        jobs = ['ds_snapshot', 'keystore_create', 'ssh_keygen']
+        changed = False
+        with open(values_file, encoding='utf-8') as f:
+            values = yaml.safe_load(f) or {}
+        for job in jobs:
+            if utils.key_exists(values, f'{job}.clusterRoleName'):
+                values[job]['roleName'] = values[job]['clusterRoleName']
+                values[job].pop('clusterRoleName', None)
+                changed = True
+            if utils.key_exists(values, f'{job}.addNSToRole'):
+                values[job].pop('addNSToRole', None)
+                changed = True
+        if changed:
+            write_yaml_file(values, values_file)
+        else:
+            log("No clusterRoleNames defined. No changes necessary.", helm_env_path)
+    else:
+        print(f"{values_file} doesn't exist, not updating. Check your environment and try again.")
+
+
 def run(args, config):
     """ Run upgrades """
     def_overlay_path = config['overlay_root'] / 'default'
@@ -263,6 +290,10 @@ def run(args, config):
     if not getattr(args, 'no_kustomize', None):
         log('Checking 2026.1.0 updates', config['overlay_path'])
         update_secrets_2026_1_0(config['overlay_path'], config['source_path'])
+    # 2026.3.3 updates
+    if not getattr(args, 'no_helm', None):
+        log('Checking 2026.3.3 updates', config['helm_env_path'])
+        update_cluster_roles_2026_3_3(config['helm_env_path'])
 
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H:%M:%S%z")
     footer=f"""#

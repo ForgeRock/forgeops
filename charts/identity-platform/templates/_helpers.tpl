@@ -78,39 +78,6 @@ Create the name of the snapshot script configmap use
 {{- end }}
 
 {{/*
-Create a ClusterRole name for volume snapshots
-*/}}
-{{- define "ds-snapshot.clusterRoleName" }}
-{{- if .Values.ds_snapshot.appendNSToRole }}
-{{- printf "%s-%s" .Values.ds_snapshot.clusterRoleName .Release.Namespace }}
-{{- else }}
-{{- .Values.ds_snapshot.clusterRoleName }}
-{{- end }}
-{{- end }}
-
-{{/*
-Create a ClusterRole name for creating a keystore
-*/}}
-{{- define "keystore-create.clusterRoleName" }}
-{{- if .Values.keystore_create.appendNSToRole }}
-{{- printf "%s:%s" .Values.keystore_create.clusterRoleName .Release.Namespace }}
-{{- else }}
-{{- .Values.keystore_create.clusterRoleName }}
-{{- end }}
-{{- end }}
-
-{{/*
-Create a ClusterRole name for creating an ssh key
-*/}}
-{{- define "ssh_keygen.clusterRoleName" }}
-{{- if .Values.ssh_keygen.appendNSToRole }}
-{{- printf "%s:%s" .Values.ssh_keygen.clusterRoleName .Release.Namespace }}
-{{- else }}
-{{- .Values.ssh_keygen.clusterRoleName }}
-{{- end }}
-{{- end }}
-
-{{/*
 Define the key in the amster secret for the private SSH key
 */}}
 {{- define "amster.ssh.private_key_name" }}

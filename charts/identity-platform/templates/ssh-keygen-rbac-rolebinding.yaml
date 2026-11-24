@@ -8,7 +8,7 @@ subjects:
     name: ssh-keygen
     namespace: {{ .Release.Namespace }}
 roleRef:
-  kind: ClusterRole
-  name: {{ include "ssh_keygen.clusterRoleName" . }}
+  kind: Role
+  name: {{ .Values.ssh_keygen.roleName }}
   apiGroup: rbac.authorization.k8s.io
 {{- end }}

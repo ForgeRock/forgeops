@@ -1,0 +1,14 @@
+{{- if .Values.pre_upgrade_hook.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pre-upgrade-hook-scripts
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-2"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+  labels:
+    {{- include "identity-platform.labels" . | nindent 4 }}
+data:
+  {{ (.Files.Glob (printf "%s/pre-upgrade-hook/pre-upgrade.sh" (include "platform.filesDir" .))).AsConfig | nindent 2 }}
+{{- end }}

@@ -91,6 +91,16 @@ To disable them in Kustomize, you need to create a patch to remove the
 `AM_OAUTH2_AIAGENTS_ENABLED` and `ENABLE_AI_AGENTS` env vars from the
 platform-config ConfigMap.
 
+### ClusterRoles converted to Roles
+
+Previously, some jobs needed a ClusterRole to execute their functions. That has
+since changed, and now they are namespace scoped Roles instead. This requires
+deleting the old RoleBindings for these ClusterRoles since they aren't allowed
+to be updated. A new pre-upgrade Helm hook has been added that deletes the
+RoleBindings prior to the upgrade which creates the plain Role. Also, the Roles
+are now just named as defined in values.yaml and the addNSToRole flag has been
+removed.
+
 ## New product patch release versions
 
 PingDS 7.5.6, 8.1.3, 8.5.0

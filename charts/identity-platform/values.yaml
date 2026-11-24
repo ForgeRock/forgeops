@@ -799,8 +799,7 @@ keystore_create:
   restartPolicy: OnFailure
   deleteOnSuccess: false
   ttlSecondsAfterFinished: 43200
-  clusterRoleName: identity-platform-keystore-create
-  appendNSToRole: true
+  roleName: identity-platform-keystore-create
 
   # The AM product image: resolves platform.imageRepository + the "am"
   # name (us-docker.pkg.dev/forgeops-public/images/am with the chart
@@ -1173,10 +1172,8 @@ ds_snapshot:
   generate: false
   podSecurityContext: {}
   rbacCreate: true
-  rbacOnly: false
   serviceAccountName: ds-snapshot
-  clusterRoleName: ds-snapshot
-  appendNSToRole: true
+  roleName: ds-snapshot
 
   image:
     repository: us-docker.pkg.dev/forgeops-public/images/kubectl
@@ -1480,8 +1477,7 @@ ssh_keygen:
   backoffLimit: 6
   restartPolicy: OnFailure
   ttlSecondsAfterFinished: 7200
-  clusterRoleName: identity-platform-ssh-keygen
-  appendNSToRole: true
+  roleName: identity-platform-ssh-keygen
 
   initImage:
     # dockette/ssh:latest as of 2026-08-24
@@ -1533,3 +1529,51 @@ ssh_keygen:
     secret:
       name: amster
       replace: false  # Delete and recreate the keystore if it already exists?
+
+pre_upgrade_hook:
+  enabled: true
+  backoffLimit: 6
+  restartPolicy: OnFailure
+  deleteOnSuccess: false
+  ttlSecondsAfterFinished: 43200
+  roleName: identity-platform-pre-upgrade-hook
+
+  image:
+    repository: us-docker.pkg.dev/forgeops-public/images/kubectl
+    tag: 1.36.1
+    pullPolicy: IfNotPresent
+    imagePullSecrets: []
+
+  resources: {}
+    # limits:
+    #   cpu: 100m
+    #   memory: 512Mi
+    # requests:
+    #   cpu: 100m
+    #   memory: 512Mi
+
+  readinessProbe:
+    initialDelaySeconds: 1
+
+  nodeSelector: {}
+
+  tolerations: []
+
+  affinity: {}
+
+  podAnnotations: {}
+
+  podLabels:
+    app.kubernetes.io/component: platform-pre-upgrade-hook
+    app: platform-pre-upgrade-hook
+
+  podSecurityContext: {}
+    # fsGroup: 2000
+
+  securityContext: {}
+    # capabilities:
+    #   drop:
+    #   - ALL
+    # readOnlyRootFilesystem: true
+    # runAsNonRoot: true
+    # runAsUser: 1000
