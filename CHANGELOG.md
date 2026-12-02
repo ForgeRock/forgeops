@@ -135,6 +135,9 @@ To disable them in Kustomize, you need to create a patch to remove the
 `AM_OAUTH2_AIAGENTS_ENABLED` and `ENABLE_AI_AGENTS` env vars from the
 platform-config ConfigMap.
 
+For a walkthrough of enabling, disabling, and using AI agents in a ForgeOps
+deployment, see <a href="how-tos/ai-agents.md">this guide</a>.
+
 ### ClusterRoles converted to Roles
 
 Previously, some jobs needed a ClusterRole to execute their functions. That has
