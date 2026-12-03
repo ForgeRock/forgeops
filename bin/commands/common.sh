@@ -104,6 +104,7 @@ processArgs() {
   SKIP_IMAGE_APPEND=false
   ING_VALUES=
   CERT_MAN_VALUES=
+  DELETE=false
 
   # Setup prog for usage()
   PROG_NAME=$(basename $0)
@@ -127,6 +128,7 @@ processArgs() {
       -l|--release-name) RELEASE_NAME=$2 ; shift 2 ;;
       -s|--source) SOURCE=$2 ; shift 2 ;;
       -u|--upgrade) UPGRADE=true ; shift ;;
+      --delete) DELETE=true ; shift ;;
       -q|--quiet) QUIET=true ; shift ;;
       -y|--yes) SKIP_CONFIRM=true ; shift ;;
       --skip-image-append) SKIP_IMAGE_APPEND=true ; shift ;;

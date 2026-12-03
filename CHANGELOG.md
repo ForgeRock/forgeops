@@ -51,7 +51,11 @@ auto-restore (`ds_restore.backupLocation`). Mount-based cloud backups need no
 `cloud-storage-credentials` secret — access is provided by the mount. Per-cloud
 recipes are in the <a
 href="how-tos/configuring-ds-cloud-storage-backups.md">DS cloud storage backups
-guide</a>.
+guide</a>.  
+
+### Delete option for the prereqs command
+
+`forgeops prereqs --delete` uninstalls the ForgeOps prerequisites (cert-manager, ingress, secrets), removing their Helm releases, namespaces, and CRDs so they can be cleanly reinstalled.
 
 ### New secret-agent version
 
