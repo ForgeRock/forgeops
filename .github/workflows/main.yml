@@ -1,4 +1,4 @@
-name: Tag on manual trigger
+name: forgeops-release
 on:
   workflow_dispatch:
 
