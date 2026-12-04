@@ -39,11 +39,24 @@ fi
 
 if [ -z "${DSBACKUP_DIRECTORY}" ]; then
     echo "If AUTORESTORE_FROM_DSBACKUP is enabled, DSBACKUP_DIRECTORY must be specified. "
-    echo "DSBACKUP_DIRECTORY can be set to: /local/path | s3://bucket/path | az://container/path | gs://bucket/path "
+    echo "DSBACKUP_DIRECTORY can be set to: /mount/path | /local/path | s3://bucket/path | az://container/path | gs://bucket/path "
+    echo "(recommended: mount a cloud bucket into the pod with a CSI driver and use its mount path;"
+    echo " s3://, az:// and gs:// rely on the dsbackup cloud storage plugins, deprecated for removal in PingDS 9.0)"
     exit 1
 else
     echo "DSBACKUP_DIRECTORY is set to $DSBACKUP_DIRECTORY"
 fi
+
+# Warn when the deprecated dsbackup cloud storage plugins are used
+case "${DSBACKUP_DIRECTORY}" in
+    s3://*|az://*|gs://* )
+        echo "WARNING: s3://, az:// and gs:// backup locations use the dsbackup third-party"
+        echo "cloud storage plugins, deprecated in PingDS 8.1 and scheduled for removal in"
+        echo "PingDS 9.0. Preferred: mount the cloud storage into the pod with the cloud CSI"
+        echo "driver and set DSBACKUP_DIRECTORY to the mount path. See the ForgeOps DS cloud"
+        echo "backup documentation."
+        ;;
+esac
 
 if [ -z "${DSBACKUP_HOSTS}" ]; then
     echo "If AUTORESTORE_FROM_DSBACKUP is enabled, DSBACKUP_HOSTS must be specified. "

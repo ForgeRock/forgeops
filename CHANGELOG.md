@@ -1,4 +1,4 @@
-RELEASE=2026.3.3
+RELEASE=2026.4.0
 
 # Release Notes
 
@@ -11,11 +11,47 @@ Deprecated in: 2026.3.2
 
 Expected removal: 12 months after 2026.3.2 release
 
+## dsbackup cloud storage plugin deprecation
+
+The PingDS third-party cloud storage integration used by `s3://`, `az://`, and
+`gs://` backup locations (the `cloud-storage-credentials` secret flow) is
+deprecated, following its deprecation in PingDS 8.1. PingDS plans to remove it
+in 9.0. The DS runtime scripts now log a warning when a cloud URI backup
+location is configured. Mount your cloud storage into the DS pods instead and
+use the mount path as the backup location — see the <a
+href="how-tos/configuring-ds-cloud-storage-backups.md">DS cloud storage
+backups guide</a>.
+
+ForgeOps supports the last three PingDS major/minor versions (currently 7.5,
+8.0, and 8.1; 8.0, 8.1, and 9.0 once PingDS 9.0 is released). The cloud URI
+backup locations keep working with PingDS 7.5 through 8.x. For PingDS 9.0 and
+later, the built-in dsbackup cloud support is no longer available: the plugins
+are not included in those releases, so cloud URI backup locations stop working
+and the mounted cloud storage flow is required.
+
+Deprecated in: 2026.4.0
+
+Expected removal: with PingDS 9.0
+
 ## New Features/Updated functionality
 
 ### `openidm.external.rest.hostnameVerifier`
 
-The default value has changed.
+The default value has changed.  
+
+### Mount cloud storage into the DS pods for dsbackup backups and restores
+
+The `ds_idrepo` and `ds_cts` workload values now accept `backupVolume` and
+`backupVolumeMount`, letting you mount a cloud storage bucket into the DS pods
+with the managed Kubernetes CSI drivers (GCSFuse on GKE, Mountpoint for Amazon
+S3 on EKS, Blob CSI on AKS, or any other CSI volume). `dsbackup` then uses the
+mount path as a plain local backup location for both scheduled backups
+(`bin/ds-backup.sh` with `BACKUP_DIRECTORY_*` set to the mount path) and
+auto-restore (`ds_restore.backupLocation`). Mount-based cloud backups need no
+`cloud-storage-credentials` secret — access is provided by the mount. Per-cloud
+recipes are in the <a
+href="how-tos/configuring-ds-cloud-storage-backups.md">DS cloud storage backups
+guide</a>.
 
 ### New secret-agent version
 

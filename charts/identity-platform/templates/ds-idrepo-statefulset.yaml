@@ -92,6 +92,9 @@ spec:
             name: ds-init-scripts
             defaultMode: 0755
         {{- end }}
+        {{- with .Values.ds_idrepo.backupVolume }}
+        {{- toYaml (list .) | nindent 8 }}
+        {{- end }}
       initContainers:
         {{- if .Values.ds_idrepo.securityContext.readOnlyRootFilesystem }}
         - name: filesystem-init
@@ -151,6 +154,9 @@ spec:
             mountPath: /opt/opendj/runtime-scripts
           - name: ds-idrepo-runtime-scripts
             mountPath: /opt/opendj/runtime-scripts/ds-idrepo
+          {{- with .Values.ds_idrepo.backupVolumeMount }}
+          {{- toYaml (list .) | nindent 10 }}
+          {{- end }}
           command:
           - sh
           - -c
@@ -332,6 +338,9 @@ spec:
           - name: ds-entrypoint
             mountPath: /opt/opendj/env.sh
             subPath: env.sh
+          {{- with .Values.ds_idrepo.backupVolumeMount }}
+          {{- toYaml (list .) | nindent 10 }}
+          {{- end }}
       {{- with .Values.ds_idrepo.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

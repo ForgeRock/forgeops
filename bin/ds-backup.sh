@@ -1,8 +1,27 @@
 #!/usr/bin/env bash
 # Simple script to schedule PingDS backups
 
+# BACKUP_DIRECTORY_* below support two location styles:
+#
+# 1. MOUNTED CLOUD STORAGE (recommended)
+#    Mount a cloud storage bucket into the DS pods via the cloud CSI driver
+#    (GCSFuse on GKE, Mountpoint for Amazon S3 on EKS, Blob CSI on AKS), using
+#    the ds_idrepo.backupVolume / ds_cts.backupVolume chart values together
+#    with ds_restore.backupLocation. See
+#    how-tos/configuring-ds-cloud-storage-backups.md. Then set BACKUP_DIRECTORY_*
+#    to the mount path (e.g. /var/ds-backup). The mount provides access, so no
+#    cloud-storage-credentials secret is needed.
+#
+# 2. CLOUD URIs (deprecated)
+#    s3://bucket/path | az://container/path | gs://bucket/path, via the dsbackup
+#    third-party cloud storage plugins. Deprecated in PingDS 8.1 and scheduled
+#    for removal in PingDS 9.0. These URIs keep working with PingDS 7.5
+#    through 8.x; for PingDS 9.0 and later the built-in dsbackup cloud support
+#    is no longer available and cloud URI backup locations stop working.
+#    Requires the cloud-storage-credentials secret:
+#
 # Creating cloud storage credentials:
-# In order to enable cloud storage, the user must create a secret with the appropriate credentials. 
+# In order to enable cloud storage, the user must create a secret with the appropriate credentials.
 # To achieve this, you can edit and run the following commands on your command line.
 ## For AWS deployments, use:
 # kubectl create secret generic cloud-storage-credentials --from-literal=AWS_ACCESS_KEY_ID=CHANGEME_key --from-literal=AWS_SECRET_ACCESS_KEY=CHANGEME_secret
@@ -23,9 +42,10 @@ HOSTS="ds-idrepo-2"
 ### IDREPO SCHEDULE ###
 # Cron schedule for backup task to run
 BACKUP_SCHEDULE_IDREPO="*/30 * * * *"
-# BACKUP_DIRECTORY can be set to either an existing directory on the pod or a pre-existing cloud storage bucket: 
-#   Pod:         /local/path
-#   Cloud Storage: s3://bucket/path | az://container/path | gs://bucket/path
+# BACKUP_DIRECTORY can be set to an existing directory on the pod, a directory
+# backed by a mounted cloud storage bucket (recommended), or a pre-existing cloud storage bucket:
+#   Mount/Pod:     /path
+#   Cloud Storage: s3://bucket/path | az://container/path | gs://bucket/path (deprecated)
 BACKUP_DIRECTORY_IDREPO=""
 # Backends to backup.
 BACKENDS_IDREPO="amIdentityStore,cfgStore,idmRepo"
@@ -35,9 +55,10 @@ TASK_NAME_IDREPO="recurringBackupTask"
 ### CTS SCHEDULE ###
 # Cron schedule for backup task to run
 BACKUP_SCHEDULE_CTS="*/30 * * * *"
-# BACKUP_DIRECTORY can be set to either an existing directory on the pod or a pre-existing cloud storage bucket: 
-# Pod:         /local/path
-# Cloud Storage: s3://bucket/path | az://container/path | gs://bucket/path
+# BACKUP_DIRECTORY can be set to an existing directory on the pod, a directory
+# backed by a mounted cloud storage bucket (recommended), or a pre-existing cloud storage bucket:
+# Mount/Pod:     /path
+# Cloud Storage: s3://bucket/path | az://container/path | gs://bucket/path (deprecated)
 BACKUP_DIRECTORY_CTS=""
 # Backend to backup
 BACKENDS_CTS="amCts"

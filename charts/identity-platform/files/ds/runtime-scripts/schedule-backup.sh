@@ -8,12 +8,25 @@ INCREMENTAL_CRON=${BACKUP_SCHEDULE:-0 * * * *}
 # Set backup location whether locally or to cloud storage. Default: /opt/opendj/data/bak
 if [ -z "${BACKUP_DIRECTORY}" ]; then
     echo "BACKUP_DIRECTORY must be specified. "
-    echo "BACKUP_DIRECTORY can be set to: /local/path | s3://bucket/path | az://container/path | gs://bucket/path "
+    echo "BACKUP_DIRECTORY can be set to: /mount/path | /local/path | s3://bucket/path | az://container/path | gs://bucket/path "
+    echo "(recommended: mount a cloud bucket into the pod with a CSI driver and use its mount path;"
+    echo " s3://, az:// and gs:// rely on the dsbackup cloud storage plugins, deprecated for removal in PingDS 9.0)"
     # (not "exit -1": busybox ash rejects negative exit codes)
     exit 1
 else
     echo "BACKUP_DIRECTORY is set to $BACKUP_DIRECTORY"
 fi
+
+# Warn when the deprecated dsbackup cloud storage plugins are used
+case "${BACKUP_DIRECTORY}" in
+    s3://*|az://*|gs://* )
+        echo "WARNING: s3://, az:// and gs:// backup locations use the dsbackup third-party"
+        echo "cloud storage plugins, deprecated in PingDS 8.1 and scheduled for removal in"
+        echo "PingDS 9.0. Preferred: mount the cloud storage into the pod with the cloud CSI"
+        echo "driver and set BACKUP_DIRECTORY to the mount path. See the ForgeOps DS cloud"
+        echo "backup documentation."
+        ;;
+esac
 
 # Get PingDS admin password
 ADMIN_PASSWORD=$(cat ${DS_UID_ADMIN_PASSWORD_FILE})

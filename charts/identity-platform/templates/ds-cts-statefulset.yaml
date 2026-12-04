@@ -91,6 +91,9 @@ spec:
         - name: writeable
           emptyDir: {}
         {{- end }}
+        {{- with .Values.ds_cts.backupVolume }}
+        {{- toYaml (list .) | nindent 8 }}
+        {{- end }}
       initContainers:
         {{- if .Values.ds_cts.securityContext.readOnlyRootFilesystem }}
         - name: filesystem-init
@@ -150,6 +153,9 @@ spec:
           - name: ds-entrypoint
             mountPath: /opt/opendj/env.sh
             subPath: env.sh
+          {{- with .Values.ds_cts.backupVolumeMount }}
+          {{- toYaml (list .) | nindent 10 }}
+          {{- end }}
           command:
           - sh
           - -c
@@ -331,6 +337,9 @@ spec:
           - name: ds-entrypoint
             mountPath: /opt/opendj/env.sh
             subPath: env.sh
+          {{- with .Values.ds_cts.backupVolumeMount }}
+          {{- toYaml (list .) | nindent 10 }}
+          {{- end }}
       {{- with .Values.ds_cts.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -1185,8 +1185,13 @@ ds_restore:
     # Restore a backup taken by the dsbackup tool
   autoRestore: false
   # backupLocation is either:
+  #   Mounted cloud storage (recommended): /mount/path — a cloud bucket
+  #     mounted into the pods via a CSI driver (see ds_idrepo.backupVolume
+  #     and how-tos/configuring-ds-cloud-storage-backups.md)
   #   Pod:         /local/path
   #   Cloud Storage: s3://bucket/path | az://container/path | gs://bucket/path
+  #     (deprecated: the dsbackup third-party cloud storage plugins are
+  #     deprecated in PingDS 8.1 and scheduled for removal in 9.0)
   backupLocation: ""
   # Name of hosts running the backups (e.g. ds-idrepo-2,ds-cts-2)
   backupHosts: ""
@@ -1231,6 +1236,51 @@ ds_idrepo:
   envFrom: []
     #- secretRef:
     #    name: "my_idrepo_secret"
+
+  # A single backup volume appended to the pod spec of the ds-idrepo
+  # StatefulSet. Primary use: mount cloud storage for dsbackup backups and
+  # auto-restores. All pods of this workload share one volume (each pod
+  # writes a ${HOSTNAME} subdirectory); the backup/restore scripts accept
+  # only one location (ds_restore.backupLocation), so a second volume would
+  # never be used. Pair with backupVolumeMount below and set
+  # ds_restore.backupLocation to the same mountPath. See
+  # how-tos/configuring-ds-cloud-storage-backups.md for per-cloud recipes.
+  # Do not reuse the names of volumes the chart already creates (e.g. data,
+  # keys, secrets).
+  #
+  # Per-cloud examples (the value is the Volume object itself, NOT a list):
+  #   GKE (GCSFuse CSI, inline volume):
+  #     name: ds-cloud-storage
+  #     csi:
+  #       driver: gcsfuse.csi.storage.gke.io
+  #       volumeAttributes:
+  #         bucketName: my-ds-backup-bucket
+  #         mountOptions: implicit-dirs
+  #
+  #   EKS (Mountpoint for Amazon S3 CSI has no inline support: reference a
+  #   PVC you create separately, backed by a static PV with driver
+  #   s3.csi.aws.com):
+  #     name: ds-cloud-storage
+  #     persistentVolumeClaim:
+  #       claimName: ds-backup-s3
+  #
+  #   AKS (Blob CSI, inline volume; the secret lives in the pod's namespace
+  #   and holds azurestorageaccountname/azurestorageaccountkey):
+  #     name: ds-cloud-storage
+  #     csi:
+  #       driver: blob.csi.azure.com
+  #       volumeAttributes:
+  #         csi.storage.k8s.io/ephemeral: "true"
+  #         secretName: azure-blob-mount-secret
+  #         containerName: my-ds-backup-container
+  #         mountOptions: "-o allow_other"
+  backupVolume: {}
+  # The matching mount for backupVolume, appended to BOTH the init container
+  # (which runs init-and-restore.sh, i.e. auto-restore) and the main ds
+  # container (which runs the dsbackup recurring task):
+  #   name: ds-cloud-storage
+  #   mountPath: /var/ds-backup
+  backupVolumeMount: {}
 
   resources:
     limits:
@@ -1364,6 +1414,16 @@ ds_cts:
   envFrom: []
     #- secretRef:
     #    name: "my_cts_secret"
+
+  # A single backup volume appended to the pod spec of the ds-cts
+  # StatefulSet. Same surface as ds_idrepo.backupVolume (see there): mount
+  # cloud storage for dsbackup backups and auto-restores, pair with
+  # backupVolumeMount below and set ds_restore.backupLocation to the same
+  # mountPath. See how-tos/configuring-ds-cloud-storage-backups.md for
+  # per-cloud recipes.
+  backupVolume: {}
+  # The matching mount for backupVolume (see ds_idrepo.backupVolumeMount).
+  backupVolumeMount: {}
 
   resources:
     limits:
