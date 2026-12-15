@@ -232,49 +232,57 @@ platform:
 
   secrets_enabled: false
   secrets: {}
-  #  amster:
-  #    annotations:
-  #      secret-generator.v1.mittwald.de/type: ssh-keypair
-  #  am_env_secrets:
-  #    annotations:
-  #      length: 32
-  #      autogenerate:
-  #        - AM_AUTHENTICATION_SHARED_SECRET
-  #        - AM_ENCRYPTION_KEY
-  #        - AM_OIDC_CLIENT_SUBJECT_IDENTIFIER_HASH_SALT
-  #        - AM_PASSWORDS_AMADMIN_CLEAR
-  #        - AM_SELFSERVICE_LEGACY_CONFIRMATION_EMAIL_LINK_SIGNING_KEY
-  #        - AM_SESSION_STATELESS_ENCRYPTION_KEY
-  #        - AM_SESSION_STATELESS_SIGNING_KEY
-  #  amster_env_secrets:
-  #    annotations:
-  #      length: 24
-  #      autogenerate:
-  #        - IDM_PROVISIONING_CLIENT_SECRET
-  #        - IDM_RS_CLIENT_SECRET
-  #  ds_env_secrets:
-  #    annotations:
-  #      length: 32
-  #      autogenerate:
-  #        - AM_STORES_APPLICATION_PASSWORD
-  #        - AM_STORES_CTS_PASSWORD
-  #        - AM_STORES_USER_PASSWORD
-  #  ds_passwords:
-  #    annotations:
-  #      length: 32
-  #      autogenerate:
-  #        - dirmanager.pw
-  #        - monitor.pw
-  #  idm_env_secrets:
-  #    annotations:
-  #      length: 24
-  #      autogenerate:
-  #        - OPENIDM_ADMIN_PASSWORD
-  #  keystore_create:
-  #    annotations:
-  #      length: 24
-  #      autogenerate:
-  #        - KEYSTORE_PASSWORD
+  # To use Helm-generated secrets, replace the defaults above with:
+  # disable_secret_agent_config: true
+  # secrets_enabled: true
+  # secrets:
+  #   am_env_secrets:
+  #     generate:
+  #       AM_AUTHENTICATION_SHARED_SECRET:
+  #         length: 32
+  #         useBinaryCharacters: true
+  #       AM_ENCRYPTION_KEY:
+  #         length: 24
+  #       AM_OIDC_CLIENT_SUBJECT_IDENTIFIER_HASH_SALT:
+  #         length: 20
+  #       AM_PASSWORDS_AMADMIN_CLEAR:
+  #         length: 24
+  #       AM_SELFSERVICE_LEGACY_CONFIRMATION_EMAIL_LINK_SIGNING_KEY:
+  #         length: 32
+  #       AM_SESSION_STATELESS_ENCRYPTION_KEY:
+  #         length: 32
+  #         useBinaryCharacters: true
+  #       AM_SESSION_STATELESS_SIGNING_KEY:
+  #         length: 32
+  #         useBinaryCharacters: true
+  #   amster_env_secrets:
+  #     generate:
+  #       IDM_PROVISIONING_CLIENT_SECRET:
+  #         length: 24
+  #       IDM_RS_CLIENT_SECRET:
+  #         length: 24
+  #   ds_env_secrets:
+  #     generate:
+  #       AM_STORES_APPLICATION_PASSWORD:
+  #         length: 32
+  #       AM_STORES_CTS_PASSWORD:
+  #         length: 32
+  #       AM_STORES_USER_PASSWORD:
+  #         length: 32
+  #   ds_passwords:
+  #     generate:
+  #       dirmanager.pw:
+  #         length: 32
+  #     data:
+  #       monitor.pw: "password"
+  #   idm_env_secrets:
+  #     generate:
+  #       OPENIDM_ADMIN_PASSWORD:
+  #         length: 24
+  #   keystore_create:
+  #     generate:
+  #       KEYSTORE_PASSWORD:
+  #         length: 24
 
   # In order to use user supplied truststore certificates, set
   # truststore.secret.enabled to "true".
@@ -791,8 +799,8 @@ idm_admin_ui:
     type: ClusterIP
     port: 8080
 
-# keystore-create job requries platform.secrets_enabled is true and
-# platform.secrets.keystore_create is uncommented.
+# The keystore-create job requires platform.secrets_enabled: true and a
+# platform.secrets.keystore_create definition, as in the example above.
 keystore_create:
   enabled: true
   backoffLimit: 6
@@ -1531,6 +1539,9 @@ ds_cts:
     # env:
     #   - DEBUG: 'true' # Turn on debugging in snapshot.sh
     #
+# When using the Helm-generated secrets example in platform.secrets, use:
+# ssh_keygen:
+#   enabled: true
 ssh_keygen:
   enabled: false
   bits: 4096
