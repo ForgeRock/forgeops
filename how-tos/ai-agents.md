@@ -129,9 +129,9 @@ variables in the `platform-config` ConfigMap:
 * `AM_OAUTH2_AIAGENTS_ENABLED`
 * `ENABLE_AI_AGENTS`
 
-The AM pods read these variables from the `platform-config` ConfigMap
-through `envFrom` when they start. There is no console button to toggle the
-feature; enablement is part of the deployment configuration.
+The AM and platform UI pods read these variables from the `platform-config`
+ConfigMap through `envFrom` when they start. There is no console button to
+toggle the feature; enablement is part of the deployment configuration.
 
 Verify that the feature is enabled in your deployment:
 
@@ -146,8 +146,8 @@ Services > OAuth2 Provider > AI Agents, "AI Agents Enabled" is selected).
 
 Pods only read `envFrom` at startup. If you change the ConfigMap on a
 running deployment, restart the workloads that consume it, for example
-`kubectl rollout restart deployment/am`. On a fresh deployment nothing extra
-is needed.
+`kubectl rollout restart deployment/am deployment/admin-ui`. On a fresh
+deployment nothing extra is needed.
 
 ## Disabling AI Agents
 
@@ -183,11 +183,11 @@ disables the OAuth 2.0 AI agent flows.
    read `envFrom` at startup only:
 
    ```
-   kubectl rollout restart deployment/am
+   kubectl rollout restart deployment/am deployment/admin-ui
    ```
 
-To re-enable AI Agents later, run `forgeops env -e <env> --ai-enable` and
-redeploy.
+To re-enable AI Agents later, run `forgeops env -e <env> --ai-enable`,
+redeploy, and restart the `am` and `admin-ui` deployments again.
 
 ### Kustomize
 
@@ -241,7 +241,7 @@ to its pre-feature state.
    read `envFrom` at startup only:
 
    ```
-   kubectl rollout restart deployment/am
+   kubectl rollout restart deployment/am deployment/admin-ui
    ```
 
 ## Use case 1: Configure an "on behalf of" authentication flow
@@ -298,7 +298,7 @@ Create AI agents in the platform UI, not in the AM admin UI.
    1. Under Show Advanced Settings, on the Advanced tab, set Grant Types to
       `urn:ietf:params:oauth:grant-type:token-exchange`, and set Token
       Endpoint Authentication Method to `client_secret_post`.
-   2. On the OAuth Provider Overrides tab, select Enable OAuth2 Provider
+   2. On the OAuth2 Provider Overrides tab, select Enable OAuth2 Provider
       Overrides, Use Client-Side Access & Refresh Tokens, and Accept
       Audience Parameters in Token Exchange Requests.
    3. On the Applications tab, click Add Application, select
@@ -332,12 +332,15 @@ Introspect the token:
 curl 'https://<fqdn>/am/oauth2/realms/root/tokeninfo?access_token=<end-user-access-token>'
 ```
 
-Key claims in the response:
+Key fields in the response:
 
-* `sub`: the end user's UUID
-* `aud`: the application's client ID (`digital-assistant-web-app`)
+* `client_id`: the application's client ID (`digital-assistant-web-app`)
 * `grant_type`: `password`
 * `scope`: the requested scopes
+
+The exact identity claims vary with the token type. For example, a
+client-side (stateless) token also includes `sub` and `aud`. Verify these on
+the exchanged token below, where they demonstrate the delegated identity.
 
 Exchange the user's token for a delegated token, authenticating as the AI
 agent:
@@ -355,9 +358,9 @@ curl --request POST 'https://<fqdn>/am/oauth2/realms/root/access_token' \
 ```
 
 The exchange requires the subject token to carry a `may_act` claim that
-authorizes the agent. As noted in [Known gaps](#known-gaps), ForgeOps
-ships the may-act script empty, so this exchange fails with `Subject token
-does not allow this impersonation` until a may-act script is configured.
+authorizes the agent. Current AM images perform this check using the AI
+agent privilege configured above. If an older image returns `Subject token
+does not allow this impersonation`, see [Known gaps](#known-gaps).
 
 Introspect the exchanged token. Key claims:
 
@@ -415,7 +418,7 @@ The application is the API the agent calls; for example, a logs API.
       `urn:ietf:params:oauth:grant-type:token-exchange` and
       `client_credentials`, and set Token Endpoint Authentication Method to
       `client_secret_post`.
-   3. On the OAuth Provider Overrides tab, select Enable OAuth2 Provider
+   3. On the OAuth2 Provider Overrides tab, select Enable OAuth2 Provider
       Overrides, Use Client-Side Access & Refresh Tokens, and Accept
       Audience Parameters in Token Exchange Requests.
    4. On the Applications tab, click Add Application, select
@@ -464,9 +467,9 @@ curl --request POST 'https://<fqdn>/am/oauth2/realms/root/access_token' \
   --data-urlencode 'scope=logs-read logs-search'
 ```
 
-The same `may_act` gate applies as in use case 1: this exchange fails with
-`Subject token does not allow this impersonation` until a may-act script
-is configured ([Known gaps](#known-gaps)).
+The same `may_act` gate applies as in use case 1. If an older image returns
+`Subject token does not allow this impersonation`, see
+[Known gaps](#known-gaps).
 
 Introspect the exchanged token. Key claims:
 
@@ -612,17 +615,19 @@ Key claims in the response:
 
 ## Known gaps
 
-These gaps were found by testing on 2026-12-02. Check this section against
-your release before following the use case steps.
+These gaps are version-specific. Check them against your release before
+following the use case steps.
 
-**Token exchange is blocked by the may-act check.** The delegated flows
-("on behalf of" and autonomous) fail with `Subject token does not allow
-this impersonation`. The AM images ship the OAuth2 may-act script empty, so
-subject tokens carry no `may_act` claim and the default verifier rejects
-every exchange, even when an AI agent privilege exists in IDM. To use
-delegated token exchange, configure a may-act script that grants `may_act`
-based on the AI agent privileges stored in IDM (for the scripting API, see
-the AM documentation on the may act script).
+**Token exchange can be blocked by the may-act check in older AM images.**
+This was observed on 2026-12-02: the shipped OAuth2 may-act script was empty,
+subject tokens carried no `may_act` claim, and the default verifier rejected
+exchanges with `Subject token does not allow this impersonation`, even when
+an AI agent privilege existed in IDM. On 2026-12-16, both delegated and
+autonomous exchanges succeeded on AM 8.1.2 after the configuration above,
+without a custom may-act script. If this error occurs, verify your image
+version and AI agent privilege. On affected images, configure a may-act
+script that grants `may_act` based on the AI agent privileges stored in IDM
+(for the scripting API, see the AM documentation on the may act script).
 
 **The OAuth2 provider's shipped configuration lacks the token-exchange
 grant type.** Task 1 of each delegated flow is a required step, not a
@@ -663,7 +668,7 @@ If the variables are missing, add them to your deployment configuration as descr
 [Using custom ENV vars with ForgeOps](custom-envs.md). Restart the consuming
 workloads after any ConfigMap change; pods read `envFrom` only at startup,
 so the restart is required even though the ConfigMap is already updated (for
-example, `kubectl rollout restart deployment/am`).
+example, `kubectl rollout restart deployment/am deployment/admin-ui`).
 
 The AI Agents page is missing from the platform UI. The feature is disabled
 in your deployment, or your product images are older than 8.1.1 and do not
