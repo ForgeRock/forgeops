@@ -35,6 +35,10 @@ Expected removal: with PingDS 9.0
 
 ## New Features/Updated functionality
 
+### How-to for enabling the optional legacy IDM admin UI
+
+Learn how to enable the optional legacy IDM admin UI as a separate pod for IDM 8.1.0 and later Helm deployments in <a href="how-tos/enabling-idm-admin-ui.md">this guide</a>.
+
 ### `openidm.external.rest.hostnameVerifier`
 
 The default value has changed.  
