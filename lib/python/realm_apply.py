@@ -104,7 +104,8 @@ def run(args, config):
 
     pre_check(args, config)
     for realm in args.realms:
-        apply_ldifs(realm, config['namespace'], config['root_path'], args.debug, args.dryrun)
+        apply_ldifs(realm, config['namespace'], config['root_path'],
+                    config['build_path'], debug=args.debug, dryrun=args.dryrun)
     copy_images(args, config)
 
     if utils.check_helm_installed():
