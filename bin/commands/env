@@ -40,6 +40,7 @@ except:
 
 import lib.python.utils as utils
 from lib.python.common import write_yaml_file
+from lib.python.helm_generated_secrets import get_helm_generated_secrets
 
 
 def genDsConnection(name, num, port=1636):
@@ -673,9 +674,7 @@ To: {config['overlay_path']}
         with open(values_path, 'r', encoding='utf-8') as f:
             values_secrets = yaml.safe_load(f)
     elif do_create or getattr(args, 'helm_secrets', None):
-        values_path = root_path / 'charts' / 'identity-platform' / 'values-helm-generate-secrets.yaml'
-        with open(values_path, 'r', encoding='utf-8') as f:
-            values_secrets = yaml.safe_load(f)
+        values_secrets = get_helm_generated_secrets()
 
     values_ai = {}
     if getattr(args, 'ai_disable', None):

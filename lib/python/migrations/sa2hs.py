@@ -7,6 +7,7 @@ import yaml
 from mergedeep import merge
 import lib.python.utils as utils
 from lib.python.common import write_yaml_file
+from lib.python.helm_generated_secrets import get_helm_generated_secrets
 
 
 def check_secret(secret, ns_opt, settings):
@@ -242,11 +243,7 @@ def do_helm(params, settings):
 
     print(f"Merging remaining secrets into {values_file}. Press <ENTER> to proceed.")
     input()
-    hs_values_file = settings['root_path'] / 'charts' / 'identity-platform' / 'values-helm-generate-secrets.yaml'
-    hs_values = {}
-    with open(hs_values_file, 'r', encoding='utf-8') as f:
-        hs_values = yaml.safe_load(f)
-    values = merge(values, hs_values)
+    values = merge(values, get_helm_generated_secrets())
     write_yaml_file(values, values_file, dryrun=params.dryrun)
 
     rotate_secret('ds-passwords', settings['namespace_opt'], settings, params)

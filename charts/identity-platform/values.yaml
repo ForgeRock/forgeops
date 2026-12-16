@@ -236,7 +236,7 @@ platform:
   # platform.secrets above with the example below. This also adds the required
   # disable_secret_agent_config setting.
   #
-  # See values-helm-generate-secrets.yaml for an equivalent standalone override.
+  # Keep this example in sync with lib/python/helm_generated_secrets.py.
   # disable_secret_agent_config: true
   # secrets_enabled: true
   # secrets:
