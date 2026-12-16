@@ -232,7 +232,11 @@ platform:
 
   secrets_enabled: false
   secrets: {}
-  # To use Helm-generated secrets, replace the defaults above with:
+  # To use Helm-generated secrets, replace platform.secrets_enabled and
+  # platform.secrets above with the example below. This also adds the required
+  # disable_secret_agent_config setting.
+  #
+  # See values-helm-generate-secrets.yaml for an equivalent standalone override.
   # disable_secret_agent_config: true
   # secrets_enabled: true
   # secrets:
@@ -274,6 +278,7 @@ platform:
   #       dirmanager.pw:
   #         length: 32
   #     data:
+  #       # Literal matching the secret-agent default; replace for production.
   #       monitor.pw: "password"
   #   idm_env_secrets:
   #     generate:
@@ -799,8 +804,9 @@ idm_admin_ui:
     type: ClusterIP
     port: 8080
 
-# The keystore-create job requires platform.secrets_enabled: true and a
-# platform.secrets.keystore_create definition, as in the example above.
+# The keystore-create job runs only when keystore_create.enabled and
+# platform.secrets_enabled are true, platform.secrets.keystore_create is
+# defined, and either am.enabled or idm.enabled is true.
 keystore_create:
   enabled: true
   backoffLimit: 6
@@ -1539,9 +1545,8 @@ ds_cts:
     # env:
     #   - DEBUG: 'true' # Turn on debugging in snapshot.sh
     #
-# When using the Helm-generated secrets example in platform.secrets, use:
-# ssh_keygen:
-#   enabled: true
+# When using the Helm-generated secrets example in platform.secrets, set
+# ssh_keygen.enabled to true below.
 ssh_keygen:
   enabled: false
   bits: 4096
