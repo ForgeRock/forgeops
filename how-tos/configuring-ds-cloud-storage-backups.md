@@ -312,7 +312,14 @@ ds_restore:
    PVC for the bucket. Note the PV carries the bucket name in **both**
    `csi.volumeHandle` and `csi.volumeAttributes.bucketName` — the driver
    reads the attribute, and a PV with only `volumeHandle` fails every mount
-   with `Bucket name not provided`:
+   with `Bucket name not provided`.
+
+   Set `region BUCKET_REGION` in the PV's `mountOptions`, replacing
+   `BUCKET_REGION` with the bucket's actual AWS Region. This is separate from
+   `csi.volumeAttributes.bucketName`, which contains only the bucket name.
+   Setting the region explicitly avoids a wrong-region error when Mountpoint's
+   initial region differs from the bucket's region, such as when the cluster
+   and bucket are in different regions:
 
 ```yaml
 apiVersion: v1
@@ -326,6 +333,7 @@ spec:
     - ReadWriteMany
   mountOptions:
     - allow-delete
+    - region BUCKET_REGION
   csi:
     driver: s3.csi.aws.com
     volumeHandle: my-ds-backup-bucket
@@ -621,13 +629,23 @@ working.
   no `fsGroup`, so the driver passes gid 0, which the Mountpoint binary
   rejects. Set `fsGroup` in the DS `podSecurityContext` (see the EKS chart
   values above) and restart the DS pods.
-- **`Failed to create S3 client` (EKS).** The Mountpoint Pod could not
-  authenticate — read the real error in the per-mount pod's log
-  (`kubectl logs -n mount-s3 mp-xxxx --previous`). The Mountpoint Pod
-  authenticates with the node instance role by default; make sure the bucket
-  policy (including `s3:DeleteObject`) is attached to that role. After any
-  IAM change, restart the mounting pods — the driver's STS credentials are
-  cached from mount time.
+- **`Wrong region (expecting ...)` (EKS).** Mountpoint's initial
+  `ListObjectsV2` check used a different region from the bucket's actual
+  region. Inspect the error and its causes in the per-mount pod's log with
+  `kubectl logs -n mount-s3 mp-xxxx --previous`. Set `region BUCKET_REGION` in
+  the static PV's `mountOptions` to the bucket's actual region. Confirm that
+  region with `aws s3api get-bucket-location --bucket my-ds-backup-bucket
+  --query LocationConstraint --output text`; a `None`/null result means
+  `us-east-1`. After correcting the PV's mount options, recreate the PV/PVC if
+  necessary as described above, then restart the DS pods to retry the mount.
+- **`Failed to create S3 client` (EKS).** The Mountpoint Pod failed its initial
+  S3 check — read the cause in the per-mount pod's log
+  (`kubectl logs -n mount-s3 mp-xxxx --previous`). For a `Wrong region` error,
+  apply the configuration above. Otherwise, check authentication: the
+  Mountpoint Pod authenticates with the node instance role by default, so make
+  sure the bucket policy (including `s3:DeleteObject`) is attached to that role.
+  After any IAM change, restart the mounting pods — the driver's STS credentials
+  are cached from mount time.
 - **`config error in azstorage [account name not provided]` (AKS).** The
   inline volume attributes are missing `csi.storage.k8s.io/ephemeral: "true"`
   or `secretName`, or the credentials secret is not in the pod's namespace.
