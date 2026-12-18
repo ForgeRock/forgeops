@@ -99,17 +99,73 @@ opaquely.
 
 ### AKS
 
-- The **Blob CSI driver** (`blob.csi.azure.com`). Availability varies by
-  cluster: verify with `kubectl get csidrivers`. On a fresh AKS cluster it may
-  not be registered, and it is not an `az aks enable-addons` option on current
-  CLI versions. Install the open-source driver if missing:
+- The **Blob CSI driver** (`blob.csi.azure.com`), version 1.27.0 or later for
+  token-only Workload Identity mounts. Enable the AKS-managed driver when you
+  create the cluster:
+
+  ```
+  az aks create --name CLUSTER --resource-group RESOURCE_GROUP \
+    --enable-managed-identity --enable-oidc-issuer \
+    --enable-workload-identity --enable-blob-driver
+  ```
+
+  **Existing clusters: upstream Helm fallback.** If AKS was already created
+  without `--enable-blob-driver`, or the managed driver does not meet your
+  version and volume requirements, you can install the open-source upstream
+  driver. Pin the Helm chart version rather than deploying whatever the
+  repository's `master` branch currently serves. For example, chart and app
+  version `1.27.11` are available upstream:
 
   ```
   helm repo add blob-csi-driver \
     https://raw.githubusercontent.com/kubernetes-sigs/blob-csi-driver/master/charts
   helm repo update
-  helm install blob-csi-driver blob-csi-driver/blob-csi-driver -n kube-system
+  helm upgrade --install blob-csi-driver \
+    blob-csi-driver/blob-csi-driver \
+    --namespace kube-system --version 1.27.11
   ```
+
+  If `--version` is omitted, Helm uses the latest compatible chart version
+  advertised in the configured repository's index (after `helm repo update`),
+  including that chart's packaged driver version. Use `--version` for
+  reproducible installations and to ensure the selected version meets your
+  requirements rather than relying on what is latest at installation time.
+
+  **Converting an existing managed installation to upstream Helm.** Stop the
+  workloads that consume Blob CSI inline volumes while preserving their data
+  PVCs, then disable the AKS-managed driver:
+
+  ```
+  az aks update --name CLUSTER --resource-group RESOURCE_GROUP \
+    --disable-blob-driver --yes
+  ```
+
+  `--yes` avoids an interactive CLI confirmation; it does not prove that
+  removal has completed. Wait for the managed controller and node workloads to
+  disappear before installing the upstream chart, and check for failed CLI or
+  local extension invocations rather than assuming the driver was removed.
+
+  Managed-driver removal can leave unowned resources that Helm cannot adopt,
+  including `kube-system/ServiceAccount/csi-blob-node-sa`,
+  `ClusterRole/csi-blob-node-secret-role`, and
+  `ClusterRoleBinding/csi-blob-node-secret-binding`. Inspect residual objects'
+  identity, ownership metadata, permissions, and purpose before remedying a
+  Helm ownership conflict. Do not silently adopt unknown resources, broadly
+  delete resources based on a name pattern, or assume every residual object is
+  safe to remove. Preserve DS data PVCs, and use only one Blob CSI driver
+  installation or management route on the cluster.
+
+  Verify that the driver is available and supports the volume and identity
+  mechanisms you intend to use:
+
+  ```
+  kubectl get csidriver blob.csi.azure.com -o yaml
+  ```
+
+  For inline Workload Identity mounts, check that `volumeLifecycleModes`
+  includes `Ephemeral` and `tokenRequests` includes the audience
+  `api://AzureADTokenExchange`. After installing or enabling the driver,
+  repeat this check.
 
   The `csi-blob-node-*` pods run an `install-blobfuse-proxy` init container
   (downloads blobfuse2 per node), so first mount attempts fail with
@@ -386,9 +442,11 @@ example.)
 
 **Setup: storage account, container, and access**
 
-1. Ensure the Blob CSI driver is available (`kubectl get csidrivers`); install
-   the open-source driver if it is not registered (see the prerequisites
-   above).
+1. Enable the AKS-managed Blob CSI driver with `--enable-blob-driver` when
+   creating the cluster. For an existing cluster created without it, use the
+   pinned upstream Helm installation in the prerequisites above. Verify the
+   driver's version, `Ephemeral` support, and Workload Identity token audience
+   as described there.
 
 2. Create a storage account and blob container:
 
@@ -397,8 +455,18 @@ example.)
      --resource-group my-rg --location REGION
 
    az storage container create --account-name mydsbackupstore \
-     --name my-ds-backup-container
+     --name my-ds-backup-container --auth-mode login
    ```
+
+   `--auth-mode login` prevents Azure CLI from discovering an account key for
+   this data-plane operation. The signed-in identity needs container-creation
+   permission, such as `Storage Blob Data Owner`, in addition to storage-account
+   management access. If that data-plane permission has not yet been granted,
+   create the container with authenticated Azure Resource Manager (ARM)
+   management-plane requests or infrastructure as code, then assign the required
+   container-scoped data roles before data-plane operations. Keep account-key
+   retrieval and use confined to the explicitly labeled storage-account-key
+   route below.
 
 3. Grant access from the cluster using workload identity (preferred) or a
    storage-account key:
@@ -407,11 +475,19 @@ example.)
    issuer + workload identity add-on), create a user-assigned managed
    identity with the `Storage Blob Data Contributor` role scoped to the
    container, and federate it with the Kubernetes service account the DS
-   pods run as. Annotate the chart service account with
+   pods run as. The federated-credential subject identifies both the namespace
+   and service account, in the form
+   `system:serviceaccount:NAMESPACE:SERVICE_ACCOUNT`. Create a separate
+   federated credential for the same service-account name in each namespace
+   before starting DS there, including a fresh restore namespace. Annotate the
+   chart service account with
    `azure.workload.identity/client-id: <managed-identity-client-id>` (same
    `serviceAccount.create/name/annotations` mechanism as the GKE example)
    and add the `azure.workload.identity/use: "true"` label to the DS pods.
-   In the volume attributes, set `AzureStorageAuthType: msi` and `clientid`.
+   For token-only inline mounts, set `clientID` to the managed identity's
+   client ID and `mountWithWorkloadIdentityToken: "true"` in the volume
+   attributes. Do not use `secretName`, an account key, or the legacy
+   `cloud-storage-credentials` secret for this route.
 
    **Storage-account key** — for an *inline* CSI volume the
    kubelet does not send `nodeStageSecretRef`, so the driver resolves the
@@ -459,16 +535,64 @@ ds_idrepo:
 ```
 
 (Repeat the volume and mount for `ds_cts`, and set the `ds_restore` block as
-in the GKE example. With workload identity instead of an account key, replace
-`secretName` with `AzureStorageAuthType: msi` plus `clientid` and the
-federated-identity annotations from the setup steps above.)
+in the GKE example.)
+
+**Chart values** (token-only Workload Identity route)
+
+```yaml
+serviceAccount:
+  create: true
+  name: ds-backup
+  annotations:
+    azure.workload.identity/client-id: MANAGED_IDENTITY_CLIENT_ID
+
+ds_idrepo: &ds_backup
+  podLabels:
+    azure.workload.identity/use: "true"
+  podSecurityContext:
+    runAsUser: 11111
+    fsGroup: 11111
+  backupVolume:
+    name: ds-cloud-storage
+    csi:
+      driver: blob.csi.azure.com
+      volumeAttributes:
+        csi.storage.k8s.io/ephemeral: "true"
+        storageAccount: mydsbackupstore
+        resourceGroup: my-rg
+        containerName: my-ds-backup-container
+        protocol: fuse2
+        clientID: MANAGED_IDENTITY_CLIENT_ID
+        mountWithWorkloadIdentityToken: "true"
+        mountOptions: "-o allow_other"
+  backupVolumeMount:
+    name: ds-cloud-storage
+    mountPath: /var/ds-backup
+
+ds_cts: *ds_backup
+
+ds_restore:
+  autoRestore: true  # Set this only in the fresh restore deployment.
+  backupLocation: /var/ds-backup
+  backupHosts: "ds-idrepo-2,ds-cts-0"
+```
+
+This route uses projected Workload Identity tokens; it does not use a mount
+secret, storage-account key, or `cloud-storage-credentials`. Create the exact
+federated subject for each namespace before DS starts there. Test both write
+and read access from a running DS init container, then read the same test
+object from the main `ds` container for both `ds_idrepo` and `ds_cts`; a pod
+spec or Ready state alone does not prove that both containers can use the
+mount.
 
 Two failure modes worth knowing (both diagnosed from the
 [driver source](https://github.com/kubernetes-sigs/blob-csi-driver)):
 
 - `mount failed ... [account name not provided]` — the volume attributes are
-  missing `csi.storage.k8s.io/ephemeral: "true"` or `secretName`, or the
-  secret is in the wrong namespace.
+  missing `csi.storage.k8s.io/ephemeral: "true"` or the account identity
+  attributes. For the account-key route, check `secretName` and the secret's
+  namespace; for the token-only route, check `storageAccount`, `clientID`, and
+  `mountWithWorkloadIdentityToken`.
 - `mount option "--umask" is not allowed for ephemeral volumes` — the driver
   allowlists mount options for ephemeral volumes; use `mountOptions: "-o
   allow_other"` and rely on `fsGroup` (the driver passes `-o gid=<fsGroup>`
@@ -495,6 +619,14 @@ Then register the recurring backup task:
 ```
 bin/ds-backup.sh create
 ```
+
+Wait for the scheduled run to complete before treating direct cloud artifact
+inspection as backup evidence. On AKS, use an authenticated listing such as
+`az storage blob list --auth-mode login` and check that the backup's archive
+and index objects are nonempty. A listing can briefly contain only a small
+`.lock` file while a backup is still running; that intermediate state is not
+completed-backup evidence. Independently verify the backup with `dsbackup
+list --last --verify` as described under Troubleshooting below.
 
 To cancel scheduled backups:
 
@@ -537,16 +669,35 @@ each deployment generates its own `ds-master-keypair` (via cert-manager), and
 `dsbackup list --last --verify` in the restore pod fails with `The server
 failed to find the signing key pair ... used when the signature was created`
 until the source deployment's `ds-master-keypair` secret is copied into the
-target namespace **before** the DS pods initialize their data volume. Copy
-the secret **in full** (`tls.key`, `tls.crt`, and `ca.crt` — the signing key
-pair identity is derived from the whole key pair) and strip cert-manager's
-`controller.cert-manager.io/fao` label so cert-manager does not reissue the
-certificate around the copied key. After the install completes, verify the
-copied data still matches the source (for example by md5) — a helm install
-that races cert-manager can reissue around the copied key, and a rotated key
-pair makes every restore fail signature verification. If the pods already initialized with the
-wrong key pair, delete their data PVCs and pods (after copying the secret)
-so they re-initialize with the correct key pair and then restore.
+target namespace **before** the DS pods initialize their data volume. Preserve
+the complete `tls.key`, `tls.crt`, and `ca.crt` **data** without truncation or
+regeneration (the signing key pair identity is derived from the whole key
+pair), but construct a new Secret in the **destination namespace** rather than
+copying the source object in full. Set the target Secret's `metadata.name` and
+`metadata.namespace` explicitly, using the destination namespace rather than
+the source namespace.
+
+The transferred object must omit `ownerReferences`, source namespace and
+server-owned metadata (including `uid`, `resourceVersion`, `selfLink`,
+`creationTimestamp`, `deletionTimestamp`, `deletionGracePeriodSeconds`,
+`generation`, and `managedFields`), and source Helm/cert-manager ownership
+metadata (including `meta.helm.sh/release-name`,
+`meta.helm.sh/release-namespace`, `app.kubernetes.io/managed-by`, and
+certificate/issuer ownership labels or annotations). Specifically exclude the
+`controller.cert-manager.io/fao` tracking label so cert-manager does not treat
+the source object as its existing managed copy. Stream the three data fields
+directly between the namespaces without saving or displaying their contents,
+and compare SHA-256 hashes of the decoded source and target fields without
+printing the key data. After the install completes, verify that all three
+hashes still match. Cert-manager can later reconcile the target Certificate
+and re-add its runtime `fao` tracking label; that later metadata reconciliation
+is distinct from transferring the label and does not by itself indicate key
+rotation. A Helm install that races
+cert-manager can still reissue around the copied key, and a rotated key pair
+makes every restore fail signature verification. If the pods already
+initialized with the wrong key pair, delete their data PVCs and pods (after
+copying the secret) so they re-initialize with the correct key pair and then
+restore.
 
 **Multi-replica restores and replication generation IDs.** A single pod per
 stateful set takes the backups: `HOSTS` in `bin/ds-backup.sh` (mirrored in
@@ -648,10 +799,12 @@ working.
   are cached from mount time.
 - **`config error in azstorage [account name not provided]` (AKS).** The
   inline volume attributes are missing `csi.storage.k8s.io/ephemeral: "true"`
-  or `secretName`, or the credentials secret is not in the pod's namespace.
-  For inline blob CSI volumes the kubelet does not pass `nodeStageSecretRef`;
-  the driver reads account name and key from the secret named in the volume
-  attributes (see the AKS chart values above).
+  or the account identity attributes. On the account-key route, for inline
+  Blob CSI volumes the kubelet does not pass `nodeStageSecretRef`; the driver
+  reads the account name and key from the `secretName` in the volume
+  attributes, so also check that secret's namespace. On the token-only route,
+  check `storageAccount`, `clientID`, and `mountWithWorkloadIdentityToken`
+  instead (see the AKS chart values above).
 - **`mount option "--umask" is not allowed for ephemeral volumes` (AKS).**
   The Blob CSI driver allowlists the mount options an ephemeral volume may
   pass. Drop `--umask`; use `mountOptions: "-o allow_other"` and set
@@ -666,15 +819,27 @@ working.
   Helm's server-side apply cannot render that field on this Kubernetes
   version. Install with `--server-side=false` (client-side apply).
 - **AM logs `Invalid Credentials` querying CTS after a cross-deployment
-  restore.** The restored directory's bind passwords were not re-aligned to
-  the target's generated secrets — the DS pods initialized before the
-  password-alignment step could run (for example the target's generated
-  secrets changed or the pods started mid-copy). Redeploy the DS
-  StatefulSets (`kubectl rollout restart statefulset/ds-idrepo
-  statefulset/ds-cts`) so the init script re-runs and re-aligns the
-  directory's `uid=am-identity-bind-account`, `uid=am-config`, and
-  `uid=openam_cts` userPasswords to the target secrets. See the restore
-  section above.
+  restore.** Check that the chart's `ds-set-passwords` job ran to completion.
+  On a pod with existing restored data, DS initialization aligns the admin and
+  monitor passwords but does not replace the restored
+  `uid=am-identity-bind-account`, `uid=am-config`, and `uid=openam_cts`
+  passwords; a DS StatefulSet rollout restart alone therefore does not fix
+  this condition. Run the chart's password-alignment job and reimport the
+  target AM configuration:
+
+  ```
+  helm upgrade RELEASE CHART --namespace NAMESPACE --reuse-values \
+    --set ds_set_passwords.force=true --set amster.force=true \
+    --wait --timeout 15m
+  ```
+
+  Include all current values override files needed to preserve your live
+  resource requests, replica counts, limits, mounts, and other target-specific
+  settings; `--reuse-values` alone does not preserve out-of-band workload
+  patches. Do not print the alignment job's secret-bearing output. Wait for
+  both the `ds-set-passwords` and AMster jobs to complete before testing AM.
+  If AM remains unhealthy, inspect the job logs and restored bind-account
+  password alignment before retrying authentication.
 - **Multi-replica restores show `BAD - DATA MISMATCH` in `dsrepl status`.**
   Replicas restored from different pods' backups carry divergent replication
   generation IDs. Configure a single backup pod per stateful set (`HOSTS` in
@@ -682,9 +847,16 @@ working.
   `bin/dsrepl initialize --toAllServers --baseDn <base-dn>` (see the restore
   section above).
 - **No backups appearing in the mount.** Confirm the recurring task is
-  registered (`kubectl exec ds-idrepo-0 -- /opt/opendj/bin/manage-tasks list`
-  or the tasks backend), and that `BACKUP_DIRECTORY_*` matches the actual
-  `mountPath`.
+  registered with `manage-tasks --summary` (the positional `list` argument is
+  not supported by all PingDS releases), and that `BACKUP_DIRECTORY_*` matches
+  the actual `mountPath`. For example:
+
+  ```
+  kubectl exec ds-idrepo-0 -- /opt/opendj/bin/manage-tasks --summary \
+    --hostname localhost --port 4444 --bindDN uid=admin \
+    --bindPassword:file /var/run/secrets/admin/dirmanager.pw \
+    --trustAll --no-prompt
+  ```
 - **Restore not finding a backup.** Run
   `dsbackup list --last --verify --backupLocation <mountPath>/<host>` inside
   the pod to check the backup is visible and passes verification, and confirm
