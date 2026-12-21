@@ -1,7 +1,7 @@
 name: Polaris PR Review
 
 on:
-  pull_request_target:
+  pull_request:
     # Note: To save costs, this will not fire on new pushes to the PR.
     # To include new pushes, add "synchronize" to the types list.
     types: [opened, reopened]
@@ -35,7 +35,7 @@ jobs:
     if: >
       github.repository == 'ping-rocks/forgeops'
       && (
-        github.event_name == 'pull_request_target'
+        github.event_name == 'pull_request'
         || (
           github.event_name == 'issue_comment'
           && github.event.issue.pull_request

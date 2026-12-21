@@ -1,0 +1,24 @@
+# Close new fork pull requests (fork-to-branching migration freeze).
+#
+# This repository uses the branching workflow: changes are developed on
+# branches pushed directly to this repository rather than in personal forks.
+# Any pull request opened from a fork head repository is closed automatically
+# with a comment explaining how to push the branch here and reopen it.
+#
+# Implemented via ping-rocks/releng-reusable-workflows. Delete this file to
+# stop closing fork PRs.
+
+name: Close Fork Pull Request
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close-fork-prs:
+    uses: ping-rocks/releng-reusable-workflows/.github/workflows/close-fork-prs.yml@main
+    with:
+      dry-run: false
