@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   close-fork-prs:
+    if: github.repository == 'ping-rocks/forgeops'
     uses: ping-rocks/releng-reusable-workflows/.github/workflows/close-fork-prs.yml@main
     with:
       dry-run: false
