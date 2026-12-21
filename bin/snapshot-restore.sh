@@ -81,7 +81,7 @@ EOM
 kube() {
   message "Starting kube()" "debug"
 
-  runOrPrint "$K_CMD $* $NAMESPACE_OPT"
+  runOrPrint $K_CMD $* $NAMESPACE_OPT
 
   message "Finishing kube()" "debug"
 }
@@ -312,26 +312,6 @@ volumeSnapReady() {
   return $exit_code
 }
 
-suspendCronjob() {
-  message "Starting suspendCronjob()" "debug"
-
-  if kubeExists cronjobs $CRONJOB_NAME ; then
-    kube patch cronjobs $CRONJOB_NAME -p "'{\"spec\": {\"suspend\": true}}'"
-  fi
-
-  message "Finishing suspendCronjob()" "debug"
-}
-
-resumeCronjob() {
-  message "Starting resumeCronjob()" "debug"
-
-  if kubeExists cronjobs $CRONJOB_NAME ; then
-    kube patch cronjobs $CRONJOB_NAME -p "'{\"spec\": {\"suspend\": false}}'"
-  fi
-
-  message "Finishing resumeCronjob()" "debug"
-}
-
 waitPvcs() {
   message "Starting waitPvcs()" "debug"
 
@@ -495,7 +475,9 @@ case "$ACTION" in
   full)
     message "Requested restore type: full" "debug"
     getPvcs # First operation so we fail out if we don't find any
-    suspendCronjob
+    if [ $($K_GET cronjobs $CRONJOB_NAME -o jsonpath='{.spec.suspend}') == "false" ] ; then
+      toggleK8sCron $CRONJOB_NAME
+    fi
     getSts
     prepSts
     applySts
@@ -504,7 +486,9 @@ case "$ACTION" in
     createPvcs
     restoreSts
     waitPvcs
-    resumeCronjob
+    if [ $($K_GET cronjobs $CRONJOB_NAME -o jsonpath='{.spec.suspend}') == "true" ] ; then
+      toggleK8sCron $CRONJOB_NAME
+    fi
     ;;
 
   selective)

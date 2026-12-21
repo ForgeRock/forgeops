@@ -48,7 +48,7 @@ change_root_to_data() {
   if [ "$response" == "y" ] || [ "$response" == "Y" ] ; then
     sed_cmd=$(type -P sed)
     if [ -x "$sed_cmd" ] ; then
-      runOrPrint "$sed_cmd -i -e 's,FORGEOPS_ROOT,FORGEOPS_DATA,' $FORGEOPS_CFG_USER"
+      runOrPrint $sed_cmd -i -e 's,FORGEOPS_ROOT,FORGEOPS_DATA,' $FORGEOPS_CFG_USER
       source_cfg $FORGEOPS_CFG_USER
       return
     else
@@ -154,4 +154,4 @@ if [ "${COMMAND}" != "configure" ] ; then
     exit 1
   fi
 fi
-runOrPrint "$SCRIPT_DIR/commands/${COMMAND} $*"
+runOrPrint $SCRIPT_DIR/commands/${COMMAND} "$@"

@@ -86,7 +86,7 @@ stripTag() {
     # and a digest reference (name@sha256:...) is left untouched. The base
     # must carry short logical names (am, ds, kubectl, ...) so the
     # image-defaulter component can match and re-point them.
-    runOrPrint "sed $sed_opts -E -e 's/(image:) \"([a-zA-Z0-9._\\/-]*:[0-9]+\\/)?([a-zA-Z0-9._\\/-]+):[a-zA-Z0-9._-]+\"/\\1 \\2\\3/' ${file}"
+    runOrPrint sed $sed_opts -E -e 's/(image:) \"([a-zA-Z0-9._\\/-]*:[0-9]+\\/)?([a-zA-Z0-9._\\/-]+):[a-zA-Z0-9._-]+\"/\\1 \\2\\3/' ${file}
     # Jobs rendered with Helm's Release.Revision suffix get it stripped:
     # in a static base the suffix is meaningless (it can only ever be 1)
     # and renaming Jobs on re-render breaks apply idempotence for existing
@@ -94,9 +94,9 @@ stripTag() {
     # gate: every Job-bearing file in the base is single-document; revisit
     # if a multi-document Job file ever lands.
     if grep -q '^kind: Job' ${file} ; then
-      runOrPrint "sed $sed_opts -e 's/\\(^  name: \\([a-z][a-z0-9-]*\\)\\)-[0-9][0-9]*$/\\1/' ${file}"
+      runOrPrint sed $sed_opts -e 's/\\(^  name: \\([a-z][a-z0-9-]*\\)\\)-[0-9][0-9]*$/\\1/' ${file}
     fi
-    runOrPrint "$YQ_CMD -i eval -P 'del(.spec.template.metadata.annotations.deployment-date)' $file"
+    runOrPrint $YQ_CMD -i eval -P 'del(.spec.template.metadata.annotations.deployment-date)' $file
   fi
 
   message "Finishing stripTag()" "debug"
@@ -116,10 +116,10 @@ stripDsConfigMapMounts() {
 
   local names='["ds-entrypoint","ds-runtime-scripts","ds-cts-runtime-scripts","ds-idrepo-runtime-scripts"]'
   local yq_opts="-i eval"
-  runOrPrint "$YQ_CMD $yq_opts \
+  runOrPrint $YQ_CMD $yq_opts \
     'del(.spec.template.spec.volumes[] | select(.name == \"ds-entrypoint\" or .name == \"ds-runtime-scripts\" or .name == \"ds-cts-runtime-scripts\" or .name == \"ds-idrepo-runtime-scripts\")) \
      | .spec.template.spec.initContainers[].volumeMounts |= map(select(.name != \"ds-entrypoint\" and .name != \"ds-runtime-scripts\" and .name != \"ds-cts-runtime-scripts\" and .name != \"ds-idrepo-runtime-scripts\")) \
-     | .spec.template.spec.containers[].volumeMounts |= map(select(.name != \"ds-entrypoint\" and .name != \"ds-runtime-scripts\" and .name != \"ds-cts-runtime-scripts\" and .name != \"ds-idrepo-runtime-scripts\"))' ${file}"
+     | .spec.template.spec.containers[].volumeMounts |= map(select(.name != \"ds-entrypoint\" and .name != \"ds-runtime-scripts\" and .name != \"ds-cts-runtime-scripts\" and .name != \"ds-idrepo-runtime-scripts\"))' ${file}
 
   if grep -qE 'name: (ds-entrypoint|ds-runtime-scripts|ds-cts-runtime-scripts|ds-idrepo-runtime-scripts)' ${file} ; then
     message "ERROR: DS ConfigMap references remain in ${file} after stripping" "error"
@@ -160,7 +160,7 @@ rmChart() {
   local chart_path="$dir/$CHART_NAME"
   if [ -d "$chart_path" ] ; then
     echo "Removing $chart_path"
-    runOrPrint "rm -rf $chart_path"
+    runOrPrint rm -rf $chart_path
   fi
 
 }
@@ -184,13 +184,13 @@ processDir() {
       [[ -f "$d/$VALUES_OVERRIDE" ]] && override_opt="-f $d/$VALUES_OVERRIDE"
       rmChart "$d"
       echo "Generating $d templates"
-      runOrPrint "$HELM_CMD template $CHART_NAME $HELM_OPTS $output_opt $base_values_opt -f $d/$VALUES_FILE $override_opt > /dev/null 2>&1"
-      runOrPrint "cp $d/$CHART_NAME/templates/*.yaml $d"
-      pruneDir "$d"
+      runOrPrint $HELM_CMD template $CHART_NAME $HELM_OPTS $output_opt $base_values_opt -f $d/$VALUES_FILE $override_opt > /dev/null 2>&1
+      runOrPrint cp $d/$CHART_NAME/templates/*.yaml $d
+      pruneDir $d
       if [ "$DEBUG" = false ] ; then
-        rmChart "$d"
+        rmChart $d
       fi
-      processDir "${d%*/}"
+      processDir ${d%*/}
     else
       message "Didn't find $VALUES_FILE in ${d%*/}" "debug"
       processDir ${d%*/}

@@ -192,11 +192,11 @@ if [ "$DEBUG" = true ] ; then
   $CMD ls /am-config
   $CMD ls /rules
 fi
-runOrPrint "$CMD"
+runOrPrint $CMD
 
 SYSTEM=$(uname -s)
 if [ "$SYSTEM" == "Linux" ] ; then
   echo "Detected Linux localhost, fixing local permissions. Requires sudo access."
   GID=$(id -g)
-  runOrPrint "$CMD chown -R $UID:$GID /am-config/config"
+  runOrPrint $CMD chown -R $UID:$GID /am-config/config
 fi

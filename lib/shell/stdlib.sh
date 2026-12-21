@@ -5,7 +5,7 @@ runOrPrint() {
   fi
 
   if [ -z "$DRYRUN" ] || [ "$DRYRUN" = false ] || [ "$RUNANDPRINT" = true ] ; then
-    eval "$*"
+    "$@"
     result=$?
   fi
 
@@ -122,7 +122,7 @@ kube() {
   message "Starting kube()" "debug"
 
   kubeCheck
-  runOrPrint "$K_CMD $* $NAMESPACE_OPT"
+  runOrPrint $K_CMD $* $NAMESPACE_OPT
 
   message "Finishing kube()" "debug"
 }
@@ -187,7 +187,14 @@ toggleK8sCron() {
     if [ $($K_GET cronjobs $* -o jsonpath='{.spec.suspend}') == "true" ] ; then
       value="false"
     fi
-    kube patch cronjobs $* -p "'{\"spec\": {\"suspend\": $value}}'"
+    patch_file=/tmp/$$.$*.toggle
+    if [ "$DRYRUN" = false ] ; then
+      echo "{\"spec\": {\"suspend\": $value}}" > $patch_file
+    fi
+    kube patch cronjobs $* --patch-file $patch_file
+    if [ "$DRYRUN" = false ] ; then
+      rm -f $patch_file
+    fi
   else
     echo "ERROR! Cronjob doesn't exist: $1"
     ret_val=1

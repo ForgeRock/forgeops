@@ -113,7 +113,7 @@ applyChart() {
   local version=$5
   local opts=$6
   local installed=$7
-  local crd_cmd=$8
+  local crd_cmds=$8
   local extra_values=$9
   local chart_repo="$chart_name $chart_name --repo $repo"
   local msg="$pretty not found.  Installing..."
@@ -122,8 +122,10 @@ applyChart() {
     chart_repo="$chart_name $repo"
   fi
 
-  if [ -n "$crd_cmd" ] ; then
-    runOrPrint $crd_cmd
+  if [ -n "$crd_cmds" ] ; then
+    for cmd in "${crd_cmds[@]}" ; do
+      runOrPrint $cmd
+    done
   fi
 
   xtr_val_flag=
@@ -138,17 +140,17 @@ applyChart() {
       msg="Upgrading $pretty..."
     fi
     echo $msg
-    runOrPrint "helm upgrade $chart_repo \
+    runOrPrint $HELM_CMD upgrade $chart_repo \
         ${version:+--version=$version} $ROLLBACK_FLAG \
         --namespace $namespace --install --reset-values \
-        $opts $xtr_val_flag --create-namespace"
+        $opts $xtr_val_flag --create-namespace
   fi
 }
 
 applyYaml() {
   local yaml=$1
 
-  echo "$yaml" | kubectl create -f -
+  echo "$yaml" | $KUBECTL_CMD create -f -
 }
 
 # Setup valid components
@@ -157,19 +159,21 @@ COMPONENTS_VALID=( ${COMPONENTS_PREREQS[@]} 'all' )
 # We don't need an env name
 ENV_REQUIRED=false
 
-processArgs $*
+processArgs $@
 checkComponents
 
 message "UPGRADE=$UPGRADE" "debug"
 message "INGRESS=$INGRESS" "debug"
 message "SECRETS=$SECRETS" "debug"
 
+HELM_CMD=$(type -P helm)
+KUBECTL_CMD=$(type -P kubectl)
 if containsElement 'all' "${COMPONENTS[*]}" || [ -z "$COMPONENTS" ] ; then
     expandComponent 'all' "${COMPONENTS_PREREQS[*]}"
 fi
 
-if type -P helm > /dev/null 2>&1 ; then
-  HELM_MAJOR=$(helm version --template '{{.Version}}' 2>/dev/null | sed 's/^v//' | cut -d. -f1)
+if [ -n "$HELM_CMD" ] ; then
+  HELM_MAJOR=$($HELM_CMD version --template '{{.Version}}' 2>/dev/null | sed 's/^v//' | cut -d. -f1)
   if [[ "$HELM_MAJOR" -lt 4 ]] ; then
     ROLLBACK_FLAG='--atomic'
   else
@@ -181,44 +185,53 @@ else
   exit 1
 fi
 
+if [ -z "$KUBECTL_CMD" ] ; then
+  echo "ERROR: kubectl is required to install ForgeOps prerequisites."
+  echo "It is recommended to install the latest version of kubectl."
+  exit 1
+fi
+
 message "COMPONENTS=${COMPONENTS[*]}" "debug"
 
 # Gateway API CRDs installed alongside the traefik ingress (shared by the
 # install and delete paths).
-GATEWAY_API_INSTALL_URL=https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.5.1/standard-install.yaml
+GATEWAY_API_INSTALL_URL=https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+message "GATEWAY_API_INSTALL_URL=$GATEWAY_API_INSTALL_URL" "debug"
 
 CM_PRETTY="Cert Manager"
 CM_REPO=https://charts.jetstack.io
 CM_CHART_NAME=cert-manager
 CM_NAMESPACE=${CM_NAMESPACE:-cert-manager}
 CM_VERSION=${CM_VERSION:-}
-CM_INSTALLED=$(kubectl get crd -l app=cert-manager 2>/dev/null)
+CM_INSTALLED=$($KUBECTL_CMD get crd -l app=cert-manager 2>/dev/null)
 CM_OPTS="--set crds.enabled=true \
 --set global.leaderElection.namespace=$CM_NAMESPACE \
---set tolerations[0].'key'='kubernetes\.io/arch' \
---set tolerations[0].'effect'='NoSchedule' \
---set tolerations[0].'operator'='Exists' \
---set cainjector.tolerations[0].'key'='kubernetes\.io/arch' \
---set cainjector.tolerations[0].'effect'='NoSchedule' \
---set cainjector.tolerations[0].'operator'='Exists' \
---set startupapicheck.tolerations[0].'key'='kubernetes\.io/arch' \
---set startupapicheck.tolerations[0].'effect'='NoSchedule' \
---set startupapicheck.tolerations[0].'operator'='Exists' \
---set webhook.tolerations[0].'key'='kubernetes\.io/arch' \
---set webhook.tolerations[0].'effect'='NoSchedule' \
---set webhook.tolerations[0].'operator'='Exists'"
+--set tolerations[0].key=kubernetes.io/arch \
+--set tolerations[0].effect=NoSchedule \
+--set tolerations[0].operator=Exists \
+--set cainjector.tolerations[0].key=kubernetes.io/arch \
+--set cainjector.tolerations[0].effect=NoSchedule \
+--set cainjector.tolerations[0].operator=Exists \
+--set startupapicheck.tolerations[0].key=kubernetes.io/arch \
+--set startupapicheck.tolerations[0].effect=NoSchedule \
+--set startupapicheck.tolerations[0].operator=Exists \
+--set webhook.tolerations[0].key=kubernetes.io/arch \
+--set webhook.tolerations[0].effect=NoSchedule \
+--set webhook.tolerations[0].operator=Exists"
 message "cert-manager vars set" "debug"
 
-ING_CRD_CMD=""
+ING_CRD_CMDS=()
 if [ "$INGRESS" = "traefik" ]; then
     ING_PRETTY="Traefik Proxy (Ingress/Gateway API)"
     ING_REPO=https://traefik.github.io/charts
     ING_CHART_NAME=traefik
     ING_NAMESPACE=${TRAEFIK_NAMESPACE:-traefik}
     ING_VERSION=${TRAEFIK_VERSION:-}
-    ING_INSTALLED=$(kubectl get clusterroles -l app.kubernetes.io/name=traefik 2>/dev/null)
-    ING_CRD_CMD="helm show crds traefik --repo $ING_REPO | kubectl apply --server-side --force-conflicts -f - && \
-      kubectl apply -f $GATEWAY_API_INSTALL_URL"
+    ING_INSTALLED=$($KUBECTL_CMD get clusterroles -l app.kubernetes.io/name=traefik 2>/dev/null)
+    ING_CRD_FILE=/tmp/traefik_crds
+    ING_CRD_CMDS=(
+      "$KUBECTL_CMD apply -n $ING_NAMESPACE -f $GATEWAY_API_INSTALL_URL"
+    )
     NGINX_COMPAT_VALUES="\
 --set providers.kubernetesIngressNGINX.enabled=true \
 --set providers.kubernetesIngressNGINX.ingressClassByName=true \
@@ -236,9 +249,9 @@ $NGINX_COMPAT_VALUES \
 --set providers.kubernetesIngress.publishedService.enabled=true \
 --set providers.kubernetesGateway.enabled=true \
 --set gateway.enabled=false \
---set tolerations[0].'key'='kubernetes\.io/arch' \
---set tolerations[0].'effect'='NoSchedule' \
---set tolerations[0].'operator'='Exists'"
+--set tolerations[0].key=kubernetes.io/arch \
+--set tolerations[0].effect=NoSchedule \
+--set tolerations[0].operator=Exists"
     ING_CLASS=$(cat <<EOF
 apiVersion: networking.k8s.io/v1
 kind: IngressClass
@@ -259,7 +272,7 @@ elif [ "$INGRESS" = "nginx" ]; then
     ING_CHART_NAME=ingress-nginx
     ING_NAMESPACE=${NX_NAMESPACE:-ingress-nginx}
     ING_VERSION=${NX_VERSION:-}
-    ING_INSTALLED=$(kubectl get clusterroles -l app.kubernetes.io/name=ingress-nginx 2>/dev/null)
+    ING_INSTALLED=$($KUBECTL_CMD get clusterroles -l app.kubernetes.io/name=ingress-nginx 2>/dev/null)
     ING_OPTS="--set controller.kind=Deployment \
 --set controller.replicaCount=2 \
 --set controller.allowSnippetAnnotations=true \
@@ -269,22 +282,22 @@ elif [ "$INGRESS" = "nginx" ]; then
 --set controller.publishService.enabled=true \
 --set controller.stats.enabled=true \
 --set controller.stats.service.omitClusterIP=true \
---set controller.tolerations[0].'key'='kubernetes\.io/arch' \
---set controller.tolerations[0].'effect'='NoSchedule' \
---set controller.tolerations[0].'operator'='Exists' \
---set controller.admissionWebhooks.patch.tolerations[0].'key'='kubernetes\.io/arch' \
---set controller.admissionWebhooks.patch.tolerations[0].'effect'='NoSchedule' \
---set controller.admissionWebhooks.patch.tolerations[0].'operator'='Exists' \
---set defaultBackend.tolerations[0].'key'='kubernetes\.io/arch' \
---set defaultBackend.tolerations[0].'effect'='NoSchedule' \
---set defaultBackend.tolerations[0].'operator'='Exists'"
+--set controller.tolerations[0].key=kubernetes.io/arch \
+--set controller.tolerations[0].effect=NoSchedule \
+--set controller.tolerations[0].operator=Exists \
+--set controller.admissionWebhooks.patch.tolerations[0].key=kubernetes.io/arch \
+--set controller.admissionWebhooks.patch.tolerations[0].effect=NoSchedule \
+--set controller.admissionWebhooks.patch.tolerations[0].operator=Exists \
+--set defaultBackend.tolerations[0].key=kubernetes.io/arch \
+--set defaultBackend.tolerations[0].effect=NoSchedule \
+--set defaultBackend.tolerations[0].operator=Exists"
 else
     ING_PRETTY="HAProxy Ingress "
     ING_REPO=https://haproxy-ingress.github.io/charts
     ING_CHART_NAME=haproxy-ingress
     ING_NAMESPACE=${HP_NAMESPACE:-haproxy-ingress}
     ING_VERSION=${HP_VERSION:-}
-    ING_INSTALLED=$(kubectl get clusterroles -l app.kubernetes.io/name=haproxy-ingress 2>/dev/null)
+    ING_INSTALLED=$($KUBECTL_CMD get clusterroles -l app.kubernetes.io/name=haproxy-ingress 2>/dev/null)
     ING_OPTS="--set controller.kind=Deployment \
 --set controller.replicaCount=2 \
 --set controller.minAvailable=2 \
@@ -293,12 +306,12 @@ else
 --set controller.publishService.enabled=true \
 --set controller.stats.enabled=true \
 --set controller.ingressClassResource.enabled=true \
---set controller.tolerations[0].'key'='kubernetes\.io/arch' \
---set controller.tolerations[0].'effect'='NoSchedule' \
---set controller.tolerations[0].'operator'='Exists' \
---set defaultBackend.tolerations[0].'key'='kubernetes\.io/arch' \
---set defaultBackend.tolerations[0].'effect'='NoSchedule' \
---set defaultBackend.tolerations[0].'operator'='Exists'"
+--set controller.tolerations[0].key=kubernetes.io/arch \
+--set controller.tolerations[0].effect=NoSchedule \
+--set controller.tolerations[0].operator=Exists \
+--set defaultBackend.tolerations[0].key=kubernetes.io/arch \
+--set defaultBackend.tolerations[0].effect=NoSchedule \
+--set defaultBackend.tolerations[0].operator=Exists"
 fi
 message "Ingress vars set" "debug"
 
@@ -308,17 +321,17 @@ if [ "$SECRETS" == "secret-agent" ] ; then
   SEC_CHART_NAME=secret-agent
   SEC_NAMESPACE=${SA_NAMESPACE:-secret-agent}
   SEC_VERSION=${SA_VERSION:-v1.2.14}
-  SEC_INSTALLED=$(kubectl get crd secretagentconfigurations.${SEC_NAMESPACE}.secrets.forgerock.io 2>/dev/null || true)
-  SEC_OPTS="--set tolerations[0].'key'='kubernetes\.io/arch' \
---set tolerations[0].'effect'='NoSchedule' \
---set tolerations[0].'operator'='Exists'"
+  SEC_INSTALLED=$($KUBECTL_CMD get crd secretagentconfigurations.${SEC_NAMESPACE}.secrets.forgerock.io 2>/dev/null || true)
+  SEC_OPTS="--set tolerations[0].key=kubernetes.io/arch \
+--set tolerations[0].effect=NoSchedule \
+--set tolerations[0].operator=Exists"
 else
   SEC_PRETTY="Secret Generator"
   SEC_REPO=https://helm.mittwald.de
   SEC_CHART_NAME=kubernetes-secret-generator
   SEC_VERSION=${SG_VERSION:-}
   SEC_NAMESPACE=${SG_NAMESPACE:-secret-generator}
-  SEC_INSTALLED=$(kubectl get deployment -l app.kubernetes.io/name=kubernetes-secret-generator -n $SEC_NAMESPACE 2>/dev/null)
+  SEC_INSTALLED=$($KUBECTL_CMD get deployment -l app.kubernetes.io/name=kubernetes-secret-generator -n $SEC_NAMESPACE 2>/dev/null)
   SEC_OPTS="--set secretLength=26"
 fi
 message "Secret vars set" "debug"
@@ -335,10 +348,10 @@ deleteChart() {
   local namespace=$3
   local release_found=false
 
-  if helm status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
+  if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
     release_found=true
     echo "Deleting $pretty..."
-    runOrPrint "helm uninstall $chart_name --namespace $namespace" || true
+    runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
   else
     echo "$pretty is not installed (helm release $chart_name not found in namespace $namespace)."
   fi
@@ -351,8 +364,8 @@ deleteChart() {
     case "$namespace" in
       default|kube-system|kube-public|kube-node-lease) ;;
       *)
-        if kubectl get namespace "$namespace" > /dev/null 2>&1 ; then
-          runOrPrint "kubectl delete namespace $namespace --ignore-not-found --wait=false" || true
+        if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
+          runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
         fi
         ;;
     esac
@@ -368,8 +381,8 @@ deleteCrdsByLabel() {
   local selector=$1
 
   [ -z "$selector" ] && return 0
-  if [ "$(kubectl get crd -l "$selector" --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ] ; then
-    runOrPrint "kubectl delete crd -l $selector --ignore-not-found" || true
+  if [ "$($KUBECTL_CMD get crd -l "$selector" --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ] ; then
+    runOrPrint $KUBECTL_CMD delete crd -l $selector --ignore-not-found || true
   fi
 }
 
@@ -379,8 +392,8 @@ deleteCrdByName() {
   local name=$1
 
   [ -z "$name" ] && return 0
-  if kubectl get crd "$name" --no-headers > /dev/null 2>&1 ; then
-    runOrPrint "kubectl delete crd $name --ignore-not-found" || true
+  if $KUBECTL_CMD get crd "$name" --no-headers > /dev/null 2>&1 ; then
+    runOrPrint $KUBECTL_CMD delete crd $name --ignore-not-found || true
   fi
 }
 
@@ -392,17 +405,17 @@ deleteIngressLeftovers() {
   # The nginx IngressClass is created by this command (applyYaml) outside
   # the helm release, labelled managed-by=forgeops-prereqs; remove it by
   # that ownership label so a foreign ingress-nginx's class is untouched.
-  runOrPrint "kubectl delete ingressclass -l app.kubernetes.io/managed-by=forgeops-prereqs --ignore-not-found" || true
+  runOrPrint $KUBECTL_CMD delete ingressclass -l app.kubernetes.io/managed-by=forgeops-prereqs --ignore-not-found || true
 
   # Traefik-only: the chart's CRDs carry no distinguishing label, so select
   # them by API group (traefik.io and hub.traefik.io). kubectl's jsonpath
   # has no boolean OR, hence the two queries.
   if [ "$INGRESS" = "traefik" ]; then
     local traefik_crds
-    traefik_crds="$(kubectl get crd -o jsonpath='{range .items[?(@.spec.group=="traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null) $(kubectl get crd -o jsonpath='{range .items[?(@.spec.group=="hub.traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null)"
+    traefik_crds="$($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null) $($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="hub.traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null)"
     traefik_crds=$(echo "$traefik_crds" | tr -s ' ' | xargs)
     if [ -n "$traefik_crds" ] ; then
-      runOrPrint "kubectl delete crd $traefik_crds --ignore-not-found" || true
+      runOrPrint $KUBECTL_CMD delete crd $traefik_crds --ignore-not-found || true
     fi
   fi
 }
@@ -424,11 +437,11 @@ sweepRelease() {
   # otherwise be checked twice, double-printing the plan in a dryrun).
   namespaces=$(echo "$namespaces" | tr -s ' ' '\n' | sort -u | tr '\n' ' ')
   for namespace in $namespaces ; do
-    if helm status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
+    if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
       echo "Deleting leftover $chart_name release (installed with a different variant selection)..."
-      runOrPrint "helm uninstall $chart_name --namespace $namespace" || true
-      if kubectl get namespace "$namespace" > /dev/null 2>&1 ; then
-        runOrPrint "kubectl delete namespace $namespace --ignore-not-found --wait=false" || true
+      runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
+      if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
+        runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
       fi
     fi
   done
@@ -446,7 +459,7 @@ if [ "$DELETE" = true ] ; then
   # namespaces; confirm like bin/commands/delete does, with the kubeconfig
   # context echoed so a wrong-context mistake is visible before it bites.
   echo "Deleting prereq(s): ${COMPONENTS[*]}"
-  echo "kubeconfig context: $(kubectl config current-context 2>/dev/null || echo '<unavailable>')"
+  echo "kubeconfig context: $($KUBECTL_CMD config current-context 2>/dev/null || echo '<unavailable>')"
   if [ "$SKIP_CONFIRM" = false ] ; then
     read -p "OK to delete these prerequisites? [Y/N] " prompt
     if [[ ! "$prompt" =~ ^[yY] ]] ; then
@@ -474,7 +487,7 @@ if [ "$DELETE" = true ] ; then
           # command; only remove them with the ingress. Delete by URL with
           # --ignore-not-found (covers absent resources); a network error
           # here must not abort the rest of the cleanup, hence || true.
-          runOrPrint "kubectl delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found" || true
+          runOrPrint $KUBECTL_CMD delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found || true
         fi
         deleteIngressLeftovers
         # The cluster may hold releases from the OTHER ingress variants
@@ -487,7 +500,7 @@ if [ "$DELETE" = true ] ; then
         # Gateway API CRDs are installed regardless of ingress variant, so
         # a non-traefik delete still needs to remove them.
         if [ "$INGRESS" != "traefik" ]; then
-          runOrPrint "kubectl delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found" || true
+          runOrPrint $KUBECTL_CMD delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found || true
         fi
         ;;
       secrets)
@@ -516,13 +529,14 @@ for c in ${COMPONENTS[@]} ; do
       applyChart "$CM_PRETTY" "$CM_REPO" "$CM_CHART_NAME" "$CM_NAMESPACE" "$CM_VERSION" "$CM_OPTS" "$CM_INSTALLED" "" "$CERT_MAN_VALUES"
       ;;
     ingress)
-      applyChart "$ING_PRETTY" "$ING_REPO" "$ING_CHART_NAME" "$ING_NAMESPACE" "$ING_VERSION" "$ING_OPTS" "$ING_INSTALLED" "$ING_CRD_CMD" "$ING_VALUES"
+      applyChart "$ING_PRETTY" "$ING_REPO" "$ING_CHART_NAME" "$ING_NAMESPACE"\
+        "$ING_VERSION" "$ING_OPTS" "$ING_INSTALLED" "${ING_CRD_CMDS[@]}" "$ING_VALUES"
       if [ "$INGRESS" = "traefik" ]; then
-        NGINX_CURRENT_CONTROLLER=$(kubectl get ingressclass nginx -o="jsonpath={.spec.controller}" 2>/dev/null || true)
+        NGINX_CURRENT_CONTROLLER=$($KUBECTL_CMD get ingressclass nginx -o="jsonpath={.spec.controller}" 2>/dev/null || true)
         if [ -z "$NGINX_CURRENT_CONTROLLER" ]; then
           applyYaml "$ING_CLASS"
         elif [ "$NGINX_CURRENT_CONTROLLER" != "$NGINX_CONTROLLER" ]; then
-          kubectl delete ingressclass nginx && applyYaml "$ING_CLASS"
+          $KUBECTL_CMD delete ingressclass nginx && applyYaml "$ING_CLASS"
         fi
       fi
       ;;
@@ -531,4 +545,3 @@ for c in ${COMPONENTS[@]} ; do
       ;;
   esac
 done
-
