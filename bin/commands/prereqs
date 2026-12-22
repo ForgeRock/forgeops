@@ -153,6 +153,107 @@ applyYaml() {
   echo "$yaml" | $KUBECTL_CMD create -f -
 }
 
+# --- delete command -----------------------------------------------------
+# Uninstall the selected prereq releases and remove what helm leaves
+# behind (namespaces, CRDs, leftover cluster-scoped resources) so a later
+# install starts from a clean slate. Helm alone does not delete CRDs or
+# the release namespaces.
+deleteChart() {
+  message "Starting deleteChart()" "debug"
+  local pretty=$1
+  local chart_name=$2
+  local namespace=$3
+  local release_found=false
+
+  if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
+    release_found=true
+    echo "Deleting $pretty..."
+    runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
+  else
+    echo "$pretty is not installed (helm release $chart_name not found in namespace $namespace)."
+  fi
+
+  # Remove the release's namespace only when the release existed — the
+  # namespace may have been created by --create-namespace for this chart,
+  # but a namespace that outlives an absent release may hold workloads
+  # forgeops does not own.
+  if [ "$release_found" = true ] ; then
+    case "$namespace" in
+      default|kube-system|kube-public|kube-node-lease) ;;
+      *)
+        if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
+          runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
+        fi
+        ;;
+    esac
+  fi
+}
+
+deleteCrdsByLabel() {
+  message "Starting deleteCrdsByLabel()" "debug"
+  local selector=$1
+
+  [ -z "$selector" ] && return 0
+  if [ "$($KUBECTL_CMD get crd -l "$selector" --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ] ; then
+    runOrPrint $KUBECTL_CMD delete crd -l $selector --ignore-not-found || true
+  fi
+}
+
+deleteCrdByName() {
+  message "Starting deleteCrdByName()" "debug"
+  local name=$1
+
+  [ -z "$name" ] && return 0
+  if $KUBECTL_CMD get crd "$name" --no-headers > /dev/null 2>&1 ; then
+    runOrPrint $KUBECTL_CMD delete crd $name --ignore-not-found || true
+  fi
+}
+
+deleteIngressLeftovers() {
+  message "Starting deleteIngressLeftovers()" "debug"
+
+  runOrPrint $KUBECTL_CMD delete ingressclass -l app.kubernetes.io/managed-by=forgeops-prereqs --ignore-not-found || true
+
+  # Traefik-only: the chart's CRDs carry no distinguishing label, so select
+  # them by API group (traefik.io and hub.traefik.io). kubectl's jsonpath
+  # has no boolean OR, hence the two queries.
+  if [ "$INGRESS" = "traefik" ]; then
+    local traefik_crds
+    traefik_crds="$($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null) $($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="hub.traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null)"
+    traefik_crds=$(echo "$traefik_crds" | tr -s ' ' | xargs)
+    if [ -n "$traefik_crds" ] ; then
+      runOrPrint $KUBECTL_CMD delete crd $traefik_crds --ignore-not-found || true
+    fi
+  fi
+}
+
+# Uninstall a helm release if it exists, and remove its namespace. Used for
+# the delete path's variant sweep: releases installed under a different
+# --nginx/--haproxy/--secret-generator selection than the current one.
+# Accepts a space-separated namespace list — a past install may have used
+# the default or an overridden namespace (forgeops.conf), so both are
+# checked. Never fatal — a failed sweep must not abort the cleanup.
+sweepRelease() {
+  message "Starting sweepRelease()" "debug"
+  local chart_name=$1
+  local namespaces=$2
+  local current_chart=$3
+
+  [ "$chart_name" = "$current_chart" ] && return 0
+  # Dedupe the namespace list (an override equal to the default would
+  # otherwise be checked twice, double-printing the plan in a dryrun).
+  namespaces=$(echo "$namespaces" | tr -s ' ' '\n' | sort -u | tr '\n' ' ')
+  for namespace in $namespaces ; do
+    if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
+      echo "Deleting leftover $chart_name release (installed with a different variant selection)..."
+      runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
+      if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
+        runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
+      fi
+    fi
+  done
+}
+
 # Setup valid components
 COMPONENTS_VALID=( ${COMPONENTS_PREREQS[@]} 'all' )
 
@@ -228,7 +329,6 @@ if [ "$INGRESS" = "traefik" ]; then
     ING_NAMESPACE=${TRAEFIK_NAMESPACE:-traefik}
     ING_VERSION=${TRAEFIK_VERSION:-}
     ING_INSTALLED=$($KUBECTL_CMD get clusterroles -l app.kubernetes.io/name=traefik 2>/dev/null)
-    ING_CRD_FILE=/tmp/traefik_crds
     ING_CRD_CMDS=(
       "$KUBECTL_CMD apply -n $ING_NAMESPACE -f $GATEWAY_API_INSTALL_URL"
     )
@@ -336,117 +436,6 @@ else
 fi
 message "Secret vars set" "debug"
 
-# --- delete command -----------------------------------------------------
-# Uninstall the selected prereq releases and remove what helm leaves
-# behind (namespaces, CRDs, leftover cluster-scoped resources) so a later
-# install starts from a clean slate. Helm alone does not delete CRDs or
-# the release namespaces.
-deleteChart() {
-  message "Starting deleteChart()" "debug"
-  local pretty=$1
-  local chart_name=$2
-  local namespace=$3
-  local release_found=false
-
-  if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
-    release_found=true
-    echo "Deleting $pretty..."
-    runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
-  else
-    echo "$pretty is not installed (helm release $chart_name not found in namespace $namespace)."
-  fi
-
-  # Remove the release's namespace only when the release existed — the
-  # namespace may have been created by --create-namespace for this chart,
-  # but a namespace that outlives an absent release may hold workloads
-  # forgeops does not own.
-  if [ "$release_found" = true ] ; then
-    case "$namespace" in
-      default|kube-system|kube-public|kube-node-lease) ;;
-      *)
-        if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
-          runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
-        fi
-        ;;
-    esac
-  fi
-}
-
-# Remove CRDs selected by a LABEL SELECTOR (-l ...), if any exist.
-# Deleting CRDs also deletes every remaining custom resource of that kind
-# (cluster-wide) via finalizers, so nothing is left behind for a reinstall
-# to trip over.
-deleteCrdsByLabel() {
-  message "Starting deleteCrdsByLabel()" "debug"
-  local selector=$1
-
-  [ -z "$selector" ] && return 0
-  if [ "$($KUBECTL_CMD get crd -l "$selector" --no-headers 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ] ; then
-    runOrPrint $KUBECTL_CMD delete crd -l $selector --ignore-not-found || true
-  fi
-}
-
-# Remove one CRD by NAME, if it exists.
-deleteCrdByName() {
-  message "Starting deleteCrdByName()" "debug"
-  local name=$1
-
-  [ -z "$name" ] && return 0
-  if $KUBECTL_CMD get crd "$name" --no-headers > /dev/null 2>&1 ; then
-    runOrPrint $KUBECTL_CMD delete crd $name --ignore-not-found || true
-  fi
-}
-
-deleteIngressLeftovers() {
-  message "Starting deleteIngressLeftovers()" "debug"
-
-  # The nginx IngressClass is created by this command (applyYaml) outside
-  # the helm release, so remove it explicitly.
-  # The nginx IngressClass is created by this command (applyYaml) outside
-  # the helm release, labelled managed-by=forgeops-prereqs; remove it by
-  # that ownership label so a foreign ingress-nginx's class is untouched.
-  runOrPrint $KUBECTL_CMD delete ingressclass -l app.kubernetes.io/managed-by=forgeops-prereqs --ignore-not-found || true
-
-  # Traefik-only: the chart's CRDs carry no distinguishing label, so select
-  # them by API group (traefik.io and hub.traefik.io). kubectl's jsonpath
-  # has no boolean OR, hence the two queries.
-  if [ "$INGRESS" = "traefik" ]; then
-    local traefik_crds
-    traefik_crds="$($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null) $($KUBECTL_CMD get crd -o jsonpath='{range .items[?(@.spec.group=="hub.traefik.io")]}{.metadata.name}{" "}{end}' 2>/dev/null)"
-    traefik_crds=$(echo "$traefik_crds" | tr -s ' ' | xargs)
-    if [ -n "$traefik_crds" ] ; then
-      runOrPrint $KUBECTL_CMD delete crd $traefik_crds --ignore-not-found || true
-    fi
-  fi
-}
-
-# Uninstall a helm release if it exists, and remove its namespace. Used for
-# the delete path's variant sweep: releases installed under a different
-# --nginx/--haproxy/--secret-generator selection than the current one.
-# Accepts a space-separated namespace list — a past install may have used
-# the default or an overridden namespace (forgeops.conf), so both are
-# checked. Never fatal — a failed sweep must not abort the cleanup.
-sweepRelease() {
-  message "Starting sweepRelease()" "debug"
-  local chart_name=$1
-  local namespaces=$2
-  local current_chart=$3
-
-  [ "$chart_name" = "$current_chart" ] && return 0
-  # Dedupe the namespace list (an override equal to the default would
-  # otherwise be checked twice, double-printing the plan in a dryrun).
-  namespaces=$(echo "$namespaces" | tr -s ' ' '\n' | sort -u | tr '\n' ' ')
-  for namespace in $namespaces ; do
-    if $HELM_CMD status "$chart_name" --namespace "$namespace" > /dev/null 2>&1 ; then
-      echo "Deleting leftover $chart_name release (installed with a different variant selection)..."
-      runOrPrint $HELM_CMD uninstall $chart_name --namespace $namespace || true
-      if $KUBECTL_CMD get namespace "$namespace" > /dev/null 2>&1 ; then
-        runOrPrint $KUBECTL_CMD delete namespace $namespace --ignore-not-found --wait=false || true
-      fi
-    fi
-  done
-}
-
 if [ "$DELETE" = true ] ; then
   message "DELETE=true COMPONENTS=${COMPONENTS[*]}" "debug"
 
@@ -467,28 +456,22 @@ if [ "$DELETE" = true ] ; then
       exit 0
     fi
   fi
+fi
 
-  for c in ${COMPONENTS[@]} ; do
-    message "deleting c=${c}" "debug"
-    case "$c" in
-      cert-manager)
+for c in ${COMPONENTS[@]} ; do
+  message "c=${c}" "debug"
+  case "$c" in
+    cert-manager)
+      if [ "$DELETE" = true ] ; then
         deleteChart "$CM_PRETTY" "$CM_CHART_NAME" "$CM_NAMESPACE"
-        # CRDs are labeled app=cert-manager (same selector the install
-        # check uses). helm uninstall removes the release's own CRDs when
-        # they were installed with crds.enabled (they carry Helm ownership
-        # metadata); this label sweep also catches CRDs left over from
-        # older installs that predate helm-managed CRDs.
         deleteCrdsByLabel "app=cert-manager"
-        ;;
-      ingress)
+      else
+        applyChart "$CM_PRETTY" "$CM_REPO" "$CM_CHART_NAME" "$CM_NAMESPACE" "$CM_VERSION" "$CM_OPTS" "$CM_INSTALLED" "" "$CERT_MAN_VALUES"
+      fi
+      ;;
+    ingress)
+      if [ "$DELETE" = true ] ; then
         deleteChart "$ING_PRETTY" "$ING_CHART_NAME" "$ING_NAMESPACE"
-        if [ "$INGRESS" = "traefik" ]; then
-          # Gateway API CRDs are shared infrastructure installed by this
-          # command; only remove them with the ingress. Delete by URL with
-          # --ignore-not-found (covers absent resources); a network error
-          # here must not abort the rest of the cleanup, hence || true.
-          runOrPrint $KUBECTL_CMD delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found || true
-        fi
         deleteIngressLeftovers
         # The cluster may hold releases from the OTHER ingress variants
         # (installed with --nginx/--haproxy/defaults at some point); remove
@@ -499,11 +482,22 @@ if [ "$DELETE" = true ] ; then
         sweepRelease "haproxy-ingress" "${HP_NAMESPACE:-haproxy-ingress} haproxy-ingress" "$ING_CHART_NAME"
         # Gateway API CRDs are installed regardless of ingress variant, so
         # a non-traefik delete still needs to remove them.
-        if [ "$INGRESS" != "traefik" ]; then
-          runOrPrint $KUBECTL_CMD delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found || true
+        runOrPrint $KUBECTL_CMD delete -f $GATEWAY_API_INSTALL_URL --ignore-not-found || true
+      else
+        applyChart "$ING_PRETTY" "$ING_REPO" "$ING_CHART_NAME" "$ING_NAMESPACE" "$ING_VERSION" \
+        "$ING_OPTS" "$ING_INSTALLED" "${ING_CRD_CMDS[@]}" "$ING_VALUES"
+        if [ "$INGRESS" = "traefik" ]; then
+          NGINX_CURRENT_CONTROLLER=$($KUBECTL_CMD get ingressclass nginx -o="jsonpath={.spec.controller}" 2>/dev/null || true)
+          if [ -z "$NGINX_CURRENT_CONTROLLER" ]; then
+            applyYaml "$ING_CLASS"
+          elif [ "$NGINX_CURRENT_CONTROLLER" != "$NGINX_CONTROLLER" ]; then
+            $KUBECTL_CMD delete ingressclass nginx && applyYaml "$ING_CLASS"
+          fi
         fi
-        ;;
-      secrets)
+      fi
+      ;;
+    secrets)
+      if [ "$DELETE" = true ] ; then
         deleteChart "$SEC_PRETTY" "$SEC_CHART_NAME" "$SEC_NAMESPACE"
         if [ "$SECRETS" = "secret-agent" ] ; then
           deleteCrdByName "secretagentconfigurations.${SEC_NAMESPACE}.secrets.forgerock.io"
@@ -516,32 +510,9 @@ if [ "$DELETE" = true ] ; then
           sweepRelease "secret-agent" "${SA_NAMESPACE:-secret-agent} secret-agent" "$SEC_CHART_NAME"
           deleteCrdByName "secretagentconfigurations.${SA_NAMESPACE:-secret-agent}.secrets.forgerock.io"
         fi
-        ;;
-    esac
-  done
-  exit 0
-fi
-
-for c in ${COMPONENTS[@]} ; do
-  message "c=${c}" "debug"
-  case "$c" in
-    cert-manager)
-      applyChart "$CM_PRETTY" "$CM_REPO" "$CM_CHART_NAME" "$CM_NAMESPACE" "$CM_VERSION" "$CM_OPTS" "$CM_INSTALLED" "" "$CERT_MAN_VALUES"
-      ;;
-    ingress)
-      applyChart "$ING_PRETTY" "$ING_REPO" "$ING_CHART_NAME" "$ING_NAMESPACE"\
-        "$ING_VERSION" "$ING_OPTS" "$ING_INSTALLED" "${ING_CRD_CMDS[@]}" "$ING_VALUES"
-      if [ "$INGRESS" = "traefik" ]; then
-        NGINX_CURRENT_CONTROLLER=$($KUBECTL_CMD get ingressclass nginx -o="jsonpath={.spec.controller}" 2>/dev/null || true)
-        if [ -z "$NGINX_CURRENT_CONTROLLER" ]; then
-          applyYaml "$ING_CLASS"
-        elif [ "$NGINX_CURRENT_CONTROLLER" != "$NGINX_CONTROLLER" ]; then
-          $KUBECTL_CMD delete ingressclass nginx && applyYaml "$ING_CLASS"
-        fi
+      else
+        applyChart "$SEC_PRETTY" "$SEC_REPO" "$SEC_CHART_NAME" "$SEC_NAMESPACE" "$SEC_VERSION" "$SEC_OPTS" "$SEC_INSTALLED" "" ""
       fi
-      ;;
-    secrets)
-      applyChart "$SEC_PRETTY" "$SEC_REPO" "$SEC_CHART_NAME" "$SEC_NAMESPACE" "$SEC_VERSION" "$SEC_OPTS" "$SEC_INSTALLED" "" ""
       ;;
   esac
 done
