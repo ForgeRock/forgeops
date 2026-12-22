@@ -2,6 +2,16 @@ apiVersion: v1
 entries:
   identity-platform:
   - apiVersion: v2
+    appVersion: 2026.4.0
+    created: "2026-12-22T16:31:09.332872757Z"
+    description: A Helm chart for Kubernetes
+    digest: 3d250d591121324f0fee096e8494b56bc9f457caf71e191f14444adca474cdc3
+    name: identity-platform
+    type: application
+    urls:
+    - https://github.com/ForgeRock/forgeops/releases/download/identity-platform-2026.4.0/identity-platform-2026.4.0.tgz
+    version: 2026.4.0
+  - apiVersion: v2
     appVersion: 2026.3.2
     created: "2026-10-05T10:43:07.439258971Z"
     description: A Helm chart for Kubernetes
@@ -123,6 +133,16 @@ entries:
     version: 1.0.0
   ping-gateway:
   - apiVersion: v2
+    appVersion: 2026.4.0
+    created: "2026-12-22T16:31:09.627633028Z"
+    description: A Helm chart for Kubernetes
+    digest: d7d0e05fd47d91f6f6385f9828b0766f6f51b8289676782eac392d44d3984e4d
+    name: ping-gateway
+    type: application
+    urls:
+    - https://github.com/ForgeRock/forgeops/releases/download/ping-gateway-2026.4.0/ping-gateway-2026.4.0.tgz
+    version: 2026.4.0
+  - apiVersion: v2
     appVersion: 2026.3.2
     created: "2026-10-05T10:43:07.714526243Z"
     description: A Helm chart for Kubernetes
@@ -213,4 +233,4 @@ entries:
     urls:
     - https://github.com/ForgeRock/forgeops/releases/download/rcs-0.1.0/rcs-0.1.0.tgz
     version: 0.1.0
-generated: "2026-10-05T10:43:07.714613025Z"
+generated: "2026-12-22T16:31:09.627705807Z"
