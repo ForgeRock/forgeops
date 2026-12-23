@@ -5,7 +5,7 @@ entries:
     appVersion: 2026.4.0
     created: "2026-12-22T16:31:09.332872757Z"
     description: A Helm chart for Kubernetes
-    digest: 3d250d591121324f0fee096e8494b56bc9f457caf71e191f14444adca474cdc3
+    digest: 19e960411ee7b756a3f32e02f4f2823e141a82cd4c256977128f47cb5b3b1358
     name: identity-platform
     type: application
     urls:
@@ -136,7 +136,7 @@ entries:
     appVersion: 2026.4.0
     created: "2026-12-22T16:31:09.627633028Z"
     description: A Helm chart for Kubernetes
-    digest: d7d0e05fd47d91f6f6385f9828b0766f6f51b8289676782eac392d44d3984e4d
+    digest: ac35b30cfca73b607e12acb94d8c2327060c7d83d609e18b640b7fe133e1ac88
     name: ping-gateway
     type: application
     urls:
