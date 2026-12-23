@@ -5,7 +5,7 @@
 # ./prometheus-deploy.sh -v values file - use different custom values file.
 # ./prometheus-deploy.sh -d - delete deployment.
 #
-# Prerequisite: Helm version 3.04 or higher.
+# Prerequisite: Helm version 3.13 or higher.
 
 # You can deploy your own custom values file by using the -v <values file> flag.
 set -oe pipefail
@@ -15,6 +15,43 @@ ADDONS_BASE="${ADDONS_BASE:-${DIR}/../etc/addons}"
 ADDONS_DIR="${ADDONS_BASE}/prometheus"
 PROM_VALUES="${ADDONS_DIR}/prometheus-operator.yaml"
 NAMESPACE=monitoring
+
+PROMETHEUS_CRDS=(
+    prometheuses.monitoring.coreos.com
+    prometheusrules.monitoring.coreos.com
+    servicemonitors.monitoring.coreos.com
+    podmonitors.monitoring.coreos.com
+    alertmanagers.monitoring.coreos.com
+    alertmanagerconfigs.monitoring.coreos.com
+    probes.monitoring.coreos.com
+    prometheusagents.monitoring.coreos.com
+    scrapeconfigs.monitoring.coreos.com
+    thanosrulers.monitoring.coreos.com
+)
+
+PROMETHEUS_WORKLOAD_CRDS=(
+    prometheuses.monitoring.coreos.com
+    alertmanagers.monitoring.coreos.com
+    prometheusagents.monitoring.coreos.com
+    thanosrulers.monitoring.coreos.com
+)
+
+cleanup_failures=0
+
+record_cleanup_failure() {
+    printf '*** Cleanup failed: %s ***\n' "$*" >&2
+    cleanup_failures=$((cleanup_failures + 1))
+}
+
+run_cleanup() {
+    if "$@"; then
+        return 0
+    else
+        local status=$?
+        record_cleanup_failure "command exited with status $status: $*"
+        return 0
+    fi
+}
 
 USAGE="Usage: $0 [-n <namespace>] [-v <values file>] [-d]"
 
@@ -48,14 +85,12 @@ EOF
     helm repo update
     helm upgrade -i prometheus-operator prometheus-community/kube-prometheus-stack  -f $PROM_VALUES --namespace=$NAMESPACE
 
+    established_crds=()
+    for crd in "${PROMETHEUS_CRDS[@]}"; do
+        established_crds+=("crd/${crd}")
+    done
     kubectl -n $NAMESPACE wait --for condition=established --timeout=60s \
-        crd/prometheuses.monitoring.coreos.com \
-        crd/servicemonitors.monitoring.coreos.com \
-        crd/servicemonitors.monitoring.coreos.com \
-        crd/podmonitors.monitoring.coreos.com \
-        crd/alertmanagers.monitoring.coreos.com \
-        crd/alertmanagerconfigs.monitoring.coreos.com \
-        crd/probes.monitoring.coreos.com
+        "${established_crds[@]}"
 
     kubectl -n $NAMESPACE wait --for condition=Ready --timeout=60s pod --all
     # Install/Upgrade forgerock-servicemonitors
@@ -65,27 +100,44 @@ EOF
 # Delete all
 delete() {
 
-    set +e
-
     # Delete forgerock-metrics Helm chart
-    helm delete forgerock-metrics --namespace=$NAMESPACE
+    run_cleanup helm uninstall forgerock-metrics --namespace="$NAMESPACE" \
+        --ignore-not-found --wait --timeout=5m
+
+    # Delete workload custom resources independently while the operator is still
+    # running. Missing CRDs are safe, but kubectl/API failures are reported.
+    for crd in "${PROMETHEUS_WORKLOAD_CRDS[@]}"; do
+        if installed_crd=$(kubectl get crd "$crd" --ignore-not-found -o name); then
+            if [[ -n "$installed_crd" ]]; then
+                run_cleanup kubectl delete --wait=true --timeout=5m \
+                    --ignore-not-found --namespace="$NAMESPACE" "$crd" --all
+            fi
+        else
+            record_cleanup_failure "unable to check for CRD $crd"
+        fi
+    done
+
+    # Custom resource deletion can complete before the workload pods terminate.
+    run_cleanup kubectl wait --for=delete --timeout=5m --namespace="$NAMESPACE" \
+        --selector=app.kubernetes.io/managed-by=prometheus-operator pod
 
     # Delete Prometheus Operator Helm chart
-    helm uninstall prometheus-operator --namespace=$NAMESPACE
+    run_cleanup helm uninstall prometheus-operator --namespace="$NAMESPACE" \
+        --ignore-not-found --wait --timeout=5m
 
-    # Delete CRDs
-    kubectl delete --wait=true crd prometheuses.monitoring.coreos.com
-    kubectl delete --wait=true crd prometheusrules.monitoring.coreos.com
-    kubectl delete --wait=true crd servicemonitors.monitoring.coreos.com
-    kubectl delete --wait=true crd podmonitors.monitoring.coreos.com
-    kubectl delete --wait=true crd alertmanagers.monitoring.coreos.com
-    kubectl delete --wait=true crd alertmanagerconfigs.monitoring.coreos.com
-    kubectl delete --wait=true crd probes.monitoring.coreos.com
-    kubectl delete --wait=true crd thanosrulers.monitoring.coreos.com
+    # Delete CRDs after all custom resources have been removed.
+    run_cleanup kubectl delete --wait=true --timeout=5m --ignore-not-found crd \
+        "${PROMETHEUS_CRDS[@]}"
 
     # Delete monitoring namespace
-    kubectl delete ns $NAMESPACE
-    exit 0
+    run_cleanup kubectl delete --wait=true --timeout=5m --ignore-not-found \
+        ns "$NAMESPACE"
+
+    if ((cleanup_failures > 0)); then
+        printf '*** Prometheus cleanup completed with %d failure(s) ***\n' \
+            "$cleanup_failures" >&2
+        return 1
+    fi
 }
 
 # Output help if -h is included
@@ -94,6 +146,7 @@ if [[ $1 == "-h" ]];then
     echo "-n <namespace>    namespace"
     echo "-v <values file>  add custom values file for Prometheus operator (relative to $ADDONS_DIR)"
     echo "-d delete Prometheus Operator and Forgerock metrics"
+    echo "  Warning: also deletes Prometheus CRDs cluster-wide, which can affect other installations"
     exit
 fi
 
@@ -108,13 +161,16 @@ while getopts :n:v:d option; do
     esac
 done
 
-echo -e "\n**This script requires Helm version 3.04 or later due to changes in the behaviour of 'helm repo add' command.**\n"
+echo -e "\n**This script requires Helm version 3.13 or later.**\n"
 
 ## Validate arguments
 # set custom yaml file if not provided with the -v arg
 [ $VALUES ] && PROM_VALUES="${ADDONS_DIR}/${VALUES}"
 # delete chart if -d select
-[[ ${1} =~ "-d" ]] && delete
+if [[ ${1} =~ "-d" ]]; then
+    delete
+    exit $?
+fi
 
 # Create namespace
 create_ns
